@@ -69,6 +69,7 @@ $wpcom_migration_expected_packages = array(
 	'automattic/jetpack-config',
 	'automattic/jetpack-connection',
 	'automattic/jetpack-constants',
+	'automattic/jetpack-feature-flags',
 	'automattic/jetpack-ip',
 	'automattic/jetpack-redirect',
 	'automattic/jetpack-roles',

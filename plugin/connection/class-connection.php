@@ -170,7 +170,10 @@ class Connection {
 		$manager = self::manager();
 
 		if ( ! $manager->is_connected() ) {
-			$registered = $manager->try_registration( true );
+			// Forced: this runs only when someone clicks Connect, so it must
+			// make a fresh attempt even while the package holds back
+			// registration after an earlier failure.
+			$registered = $manager->try_registration( true, true );
 
 			if ( is_wp_error( $registered ) ) {
 				self::record_event( 'registration_failed', array( 'code' => $registered->get_error_code() ) );
