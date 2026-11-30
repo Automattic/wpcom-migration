@@ -170,7 +170,8 @@ class Connection {
 		$manager = self::manager();
 
 		if ( ! $manager->is_connected() ) {
-			$registered = $manager->try_registration( true );
+			// Skip the package's backoff after a failed attempt.
+			$registered = $manager->try_registration( true, true );
 
 			if ( is_wp_error( $registered ) ) {
 				self::record_event( 'registration_failed', array( 'code' => $registered->get_error_code() ) );
