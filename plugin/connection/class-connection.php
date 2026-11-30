@@ -170,9 +170,7 @@ class Connection {
 		$manager = self::manager();
 
 		if ( ! $manager->is_connected() ) {
-			// Forced: this runs only when someone clicks Connect, so it must
-			// make a fresh attempt even while the package holds back
-			// registration after an earlier failure.
+			// Skip the package's backoff after a failed attempt.
 			$registered = $manager->try_registration( true, true );
 
 			if ( is_wp_error( $registered ) ) {
