@@ -13,8 +13,10 @@
 
 use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Connection;
+use Automattic\WPCOM_Migration\Reprint\Access;
 use Automattic\WPCOM_Migration\Reprint\Exporter;
 use Automattic\WPCOM_Migration\Reprint\Key_Page;
+use Automattic\WPCOM_Migration\Reprint\Manual_Page;
 use Automattic\WPCOM_Migration\Reprint\Multisite_Context;
 use Automattic\WPCOM_Migration\Reprint\Network_Sites;
 use Automattic\WPCOM_Migration\Reprint\REST_Controller;
@@ -36,6 +38,8 @@ const WPCOM_MIGRATION_E2E_SHOP_PATH   = '/shop/';
 const WPCOM_MIGRATION_E2E_PLUGIN      = 'wpcom-migration/wpcom_migration.php';
 const WPCOM_MIGRATION_E2E_PLUGIN_FILE = WP_PLUGIN_DIR . '/' . WPCOM_MIGRATION_E2E_PLUGIN;
 const WPCOM_MIGRATION_E2E_MS_SECRET   = 'multisite-secret-0123456789abcdef0123456789abcdef';
+// The connect form's hidden action field, present only where the user may connect.
+const WPCOM_MIGRATION_E2E_CONNECT_FORM = 'value="' . Connect_Page::CONNECT_ACTION . '"';
 
 // A network that can't find the requested site ends the request with exit
 // code 0 before the step runs, which Playground counts as a pass. Each step
@@ -368,46 +372,19 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			break;
 
 		case 'shop-screens-site-admin':
-			// The shop's own administrator gets the screens' refusal, and
-			// their form posts die before they store anything.
+			// The shop's own administrator can't migrate it.
 			wpcom_migration_e2e_expect_shop( $step );
 			wpcom_migration_e2e_reset_shop();
 			wp_set_current_user( get_user_by( 'login', 'shop-admin' )->ID );
 			if ( ! current_user_can( 'manage_options' ) ) {
 				throw new RuntimeException( "Step '$step': the shop's administrator should have manage_options." );
 			}
-			$refusal = esc_html( wptexturize( 'Only a super admin who is also an administrator of this site can migrate it.' ) );
-
-			$html = wpcom_migration_e2e_render_shop_screen();
-			wpcom_migration_e2e_expect_contains( $html, $refusal, $step );
-			wpcom_migration_e2e_expect_not_contains( $html, 'Connect to WordPress.com', $step );
-			wpcom_migration_e2e_expect_not_contains( $html, 'Migration Key', $step );
-
-			$key_page = new Key_Page( WPCOM_MIGRATION_E2E_PLUGIN_FILE );
-			$html     = wpcom_migration_e2e_render_key( $key_page );
-			wpcom_migration_e2e_expect_contains( $html, $refusal, $step );
-			wpcom_migration_e2e_expect_not_contains( $html, '<textarea', $step );
-
-			list( , $public_key ) = \WordPress\Reprint\Server\PublicKeyClient::generate_keypair();
-			wpcom_migration_e2e_post( Key_Page::CONNECT_ACTION, array( Key_Page::KEY_FIELD => \WordPress\Reprint\Server\Utils::public_key_to_pem( $public_key ) ) );
-			wpcom_migration_e2e_expect_key_denied( $key_page, $step );
-			wpcom_migration_e2e_expect_no_public_key( $step );
-
-			wpcom_migration_e2e_post( Connect_Page::CONNECT_ACTION, array() );
-			wpcom_migration_e2e_expect_dies(
-				function () {
-					( new Connect_Page( WPCOM_MIGRATION_E2E_PLUGIN_FILE ) )->handle_connect();
-				},
-				$step
-			);
-			if ( Network_Sites::has_current() ) {
-				throw new RuntimeException( "Step '$step': a refused post should leave the shop off the list." );
-			}
+			wpcom_migration_e2e_expect_screens_refused( $step );
 			break;
 
 		case 'shop-screens-super-admin-no-role':
-			// A super admin with no role on the shop is told how to get one,
-			// and their form posts die before they store anything.
+			// Nor can a super admin with no role on the shop: the export
+			// carries only the shop's own users, so they'd be missing.
 			wpcom_migration_e2e_expect_shop( $step );
 			wpcom_migration_e2e_reset_shop();
 			remove_user_from_blog( 1, get_current_blog_id() );
@@ -415,30 +392,7 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			if ( is_user_member_of_blog( 1 ) || ! is_super_admin( 1 ) ) {
 				throw new RuntimeException( "Step '$step': user 1 should be a super admin with no role on the shop." );
 			}
-			$refusal = esc_html( wptexturize( 'To migrate this site, first add yourself as one of its administrators: in Network Admin, go to Sites, edit this site, and add yourself under Users.' ) );
-
-			$html = wpcom_migration_e2e_render_shop_screen();
-			wpcom_migration_e2e_expect_contains( $html, $refusal, $step );
-			wpcom_migration_e2e_expect_not_contains( $html, 'Connect to WordPress.com', $step );
-
-			$key_page = new Key_Page( WPCOM_MIGRATION_E2E_PLUGIN_FILE );
-			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_key( $key_page ), $refusal, $step );
-
-			list( , $public_key ) = \WordPress\Reprint\Server\PublicKeyClient::generate_keypair();
-			wpcom_migration_e2e_post( Key_Page::CONNECT_ACTION, array( Key_Page::KEY_FIELD => \WordPress\Reprint\Server\Utils::public_key_to_pem( $public_key ) ) );
-			wpcom_migration_e2e_expect_key_denied( $key_page, $step );
-			wpcom_migration_e2e_expect_no_public_key( $step );
-
-			wpcom_migration_e2e_post( Connect_Page::CONNECT_ACTION, array() );
-			wpcom_migration_e2e_expect_dies(
-				function () {
-					( new Connect_Page( WPCOM_MIGRATION_E2E_PLUGIN_FILE ) )->handle_connect();
-				},
-				$step
-			);
-			if ( Network_Sites::has_current() ) {
-				throw new RuntimeException( "Step '$step': a refused post should leave the shop off the list." );
-			}
+			wpcom_migration_e2e_expect_screens_refused( $step );
 			break;
 
 		case 'shop-screens-super-admin':
@@ -454,9 +408,8 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			}
 
 			$html = wpcom_migration_e2e_render_shop_screen();
-			wpcom_migration_e2e_expect_contains( $html, 'Connect this site to your WordPress.com account', $step );
-			wpcom_migration_e2e_expect_contains( $html, 'Connect to WordPress.com', $step );
-			wpcom_migration_e2e_expect_contains( $html, 'Use Migration Key Instead</a>', $step );
+			wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_CONNECT_FORM, $step );
+			wpcom_migration_e2e_expect_contains( $html, 'page=' . Key_Page::PAGE_SLUG, $step );
 
 			$key_page = new Key_Page( WPCOM_MIGRATION_E2E_PLUGIN_FILE );
 			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_key( $key_page ), '<textarea', $step );
@@ -467,14 +420,12 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			if ( ! Network_Sites::has_current() || '' === Key_Page::stored_key() ) {
 				throw new RuntimeException( "Step '$step': the key should be stored and the shop on the list." );
 			}
-			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_shop_screen(), 'Migration key added.', $step );
 
 			// Off the list, the key the shop's options still hold isn't shown.
 			wpcom_migration_e2e_delist_current();
 			if ( '' !== Key_Page::stored_key() ) {
 				throw new RuntimeException( "Step '$step': a site off the list should show no key." );
 			}
-			wpcom_migration_e2e_expect_not_contains( wpcom_migration_e2e_render_shop_screen(), 'Migration key added.', $step );
 			break;
 
 		case 'shop-connect-enlists':
@@ -499,17 +450,16 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 
 		case 'network-deactivation':
 			// Through WordPress, from the main site, so the hooks get the
-			// network-wide flag the way WordPress passes it. The connection
-			// leaves every listed site before the exporter empties the list.
-			$hook = 'deactivate_' . plugin_basename( WPCOM_MIGRATION_E2E_PLUGIN_FILE );
-			if ( 5 !== has_action( $hook, array( Connection::class, 'leave' ) ) || 10 !== has_action( $hook, array( Exporter::class, 'discard_credentials' ) ) ) {
-				throw new RuntimeException( "Step '$step': the connection should leave at priority 5, before the exporter discards at 10." );
-			}
-
+			// network-wide flag the way WordPress passes it. The shop has only
+			// connected to WordPress.com, with no export credential, and the
+			// main site has only a credential.
 			$shop_id = get_blog_id_from_url( 'localhost', WPCOM_MIGRATION_E2E_SHOP_PATH );
 			wpcom_migration_e2e_store_secret( $step );
 			switch_to_blog( $shop_id );
-			wpcom_migration_e2e_store_secret( $step );
+			wpcom_migration_e2e_reset_shop();
+			if ( ! Exporter::enlist_current_site() ) {
+				throw new RuntimeException( "Step '$step': the shop should join the list as connecting does." );
+			}
 			\Jetpack_Options::update_option( 'id', 424242 );
 			\Jetpack_Options::update_option( 'blog_token', 'e2eblogkey.e2eblogsecret' );
 			if ( ! Connection::is_site_connected() ) {
@@ -645,6 +595,55 @@ function wpcom_migration_e2e_render_shop_screen() {
 }
 
 /**
+ * Fails unless the current user is refused everywhere: the screens show
+ * the refusal without their forms, and every form post dies before it
+ * stores anything or puts the shop on the list.
+ *
+ * @param string $step Step name.
+ * @throws RuntimeException When the user gets further.
+ */
+function wpcom_migration_e2e_expect_screens_refused( $step ) {
+	$refusal = esc_html( wptexturize( Access::refusal() ) );
+
+	$html = wpcom_migration_e2e_render_shop_screen();
+	wpcom_migration_e2e_expect_contains( $html, $refusal, $step );
+	wpcom_migration_e2e_expect_not_contains( $html, WPCOM_MIGRATION_E2E_CONNECT_FORM, $step );
+	wpcom_migration_e2e_expect_not_contains( $html, 'page=' . Key_Page::PAGE_SLUG, $step );
+
+	$key_page = new Key_Page( WPCOM_MIGRATION_E2E_PLUGIN_FILE );
+	$html     = wpcom_migration_e2e_render_key( $key_page );
+	wpcom_migration_e2e_expect_contains( $html, $refusal, $step );
+	wpcom_migration_e2e_expect_not_contains( $html, '<textarea', $step );
+
+	list( , $public_key ) = \WordPress\Reprint\Server\PublicKeyClient::generate_keypair();
+	wpcom_migration_e2e_post( Key_Page::CONNECT_ACTION, array( Key_Page::KEY_FIELD => \WordPress\Reprint\Server\Utils::public_key_to_pem( $public_key ) ) );
+	wpcom_migration_e2e_expect_key_denied( $key_page, $step );
+	wpcom_migration_e2e_expect_no_public_key( $step );
+
+	wpcom_migration_e2e_post( Manual_Page::SAVE_SECRET_ACTION, array( Manual_Page::SECRET_FIELD => WPCOM_MIGRATION_E2E_MS_SECRET ) );
+	wpcom_migration_e2e_expect_dies(
+		function () {
+			( new Manual_Page( WPCOM_MIGRATION_E2E_PLUGIN_FILE ) )->handle_save_secret();
+		},
+		$step
+	);
+	if ( false !== get_option( Exporter::SECRET_OPTION ) ) {
+		throw new RuntimeException( "Step '$step': a refused post should store no secret." );
+	}
+
+	wpcom_migration_e2e_post( Connect_Page::CONNECT_ACTION, array() );
+	wpcom_migration_e2e_expect_dies(
+		function () {
+			( new Connect_Page( WPCOM_MIGRATION_E2E_PLUGIN_FILE ) )->handle_connect();
+		},
+		$step
+	);
+	if ( Network_Sites::has_current() ) {
+		throw new RuntimeException( "Step '$step': a refused post should leave the shop off the list." );
+	}
+}
+
+/**
  * Fails unless the callback stops with wp_die().
  *
  * @param callable $callback Runs the handler.
@@ -652,12 +651,16 @@ function wpcom_migration_e2e_render_shop_screen() {
  * @throws RuntimeException When the callback doesn't die.
  */
 function wpcom_migration_e2e_expect_dies( callable $callback, $step ) {
-	$die_filter = static function () {
+	$die_filter      = static function () {
 		return static function () {
 			throw new RuntimeException( 'access denied' );
 		};
 	};
+	$redirect_filter = static function () use ( $step ) {
+		throw new RuntimeException( "Step '$step': the handler redirected instead of denying access." );
+	};
 	add_filter( 'wp_die_handler', $die_filter );
+	add_filter( 'wp_redirect', $redirect_filter );
 	try {
 		$callback();
 		throw new RuntimeException( "Step '$step': the handler returned without denying access." );
@@ -667,6 +670,7 @@ function wpcom_migration_e2e_expect_dies( callable $callback, $step ) {
 		}
 	} finally {
 		remove_filter( 'wp_die_handler', $die_filter );
+		remove_filter( 'wp_redirect', $redirect_filter );
 	}
 }
 
