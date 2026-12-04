@@ -351,8 +351,12 @@ function wpcom_migration_e2e_menu_step( $step ) {
 			break;
 
 		case 'multisite-subsite':
-			// A super admin gets each site's Reprint row, as on a single
-			// site; the plugin's entry points lead to the main site's screen.
+			// On the shop, a super admin who administers it gets its Reprint
+			// row, as on a single site; the plugin's entry points still lead
+			// to the main site's screen, not the shop's.
+			if ( is_main_site() ) {
+				throw new RuntimeException( 'This step should run on a site other than the main site.' );
+			}
 			do_action( 'admin_enqueue_scripts', '' );
 
 			if ( array( Settings_Page::PAGE_SLUG ) !== $slugs ) {
