@@ -4,7 +4,7 @@ Tags: migrate, migration, transfer, move, copy
 Requires at least: 4.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 6.78
+Stable tag: 6.79
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -51,6 +51,14 @@ Whether you’re scaling your business, expanding your online presence, or simpl
 3. Next, click the Activate button. After activating, you can navigate to Migrate to WordPress.com in your admin area.
 
 == Changelog ==
+= 6.79 =
+* Fix a code comment that blocked the plugin release (#35)
+* Migrate each site of a network from its own dashboard (#32)
+* Let super admins migrate a site they administer from its migration screen (#30)
+* Let a network's super admin migrate one of its sites to WordPress.com (#29)
+* Retry connecting to WordPress.com every time you click Connect (#33)
+* Always open the new migration screen (#31)
+
 = 6.78 =
 * Make it clearer how to connect your site and what to do next (#28)
 * Make site exports more reliable with the latest Reprint export engine (#27)
