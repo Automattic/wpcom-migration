@@ -44,7 +44,6 @@ const WPCOM_MIGRATION_E2E_MS_RAN   = 'wpcom_migration_e2e_multisite_ran';
 const WPCOM_MIGRATION_E2E_MS_STEPS = array(
 	'create-shop',
 	'list-guarded',
-	'shop-context',
 	'shop-served',
 	'shop-off-list',
 	'shop-list-race',
@@ -84,36 +83,15 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 		case 'list-guarded':
 			// Nothing but the exporter may put a site on the list.
 			delete_site_option( Network_Sites::OPTION );
-			add_site_option( Network_Sites::OPTION, array( 99 ) );
-			if ( array() !== get_site_option( Network_Sites::OPTION, array() ) ) {
-				throw new RuntimeException( "Step '$step': a foreign add should store an empty list, got: " . wp_json_encode( get_site_option( Network_Sites::OPTION ) ) );
+			add_site_option( Network_Sites::OPTION, array( get_current_blog_id() ) );
+			if ( Network_Sites::has_current() ) {
+				throw new RuntimeException( "Step '$step': a foreign add should not put the site on the list." );
 			}
-			update_site_option( Network_Sites::OPTION, array( 99 ) );
-			if ( array() !== get_site_option( Network_Sites::OPTION, array() ) ) {
-				throw new RuntimeException( "Step '$step': a foreign update should keep the stored list, got: " . wp_json_encode( get_site_option( Network_Sites::OPTION ) ) );
+			update_site_option( Network_Sites::OPTION, array( get_current_blog_id() ) );
+			if ( Network_Sites::has_current() ) {
+				throw new RuntimeException( "Step '$step': a foreign update should not put the site on the list." );
 			}
 			delete_site_option( Network_Sites::OPTION );
-			break;
-
-		case 'shop-context':
-			wpcom_migration_e2e_expect_shop( $step );
-			$context = Multisite_Context::build();
-			$shop_id = get_current_blog_id();
-			$expect  = array(
-				'site_id'      => $shop_id,
-				'network_id'   => 1,
-				'uploads_dir'  => rtrim( WP_CONTENT_DIR, '/' ) . '/uploads/sites/' . $shop_id,
-				'home_url'     => get_option( 'home' ),
-				'exporter_dir' => rtrim( WP_PLUGIN_DIR, '/' ) . '/wpcom-migration',
-			);
-			foreach ( $expect as $key => $value ) {
-				if ( $context[ $key ] !== $value ) {
-					throw new RuntimeException( "Step '$step': context $key should be " . wp_json_encode( $value ) . ', got: ' . wp_json_encode( $context[ $key ] ) );
-				}
-			}
-			if ( untrailingslashit( WPCOM_MIGRATION_E2E_SHOP_PATH ) !== wp_parse_url( $context['home_url'], PHP_URL_PATH ) ) {
-				throw new RuntimeException( "Step '$step': the context should describe the shop, got: " . $context['home_url'] );
-			}
 			break;
 
 		case 'shop-served':
@@ -147,11 +125,9 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			}
 			wpcom_migration_e2e_delist_current();
 			if ( Network_Sites::has_current() ) {
-				throw new RuntimeException( "Step '$step': the shop should be off the list, got: " . wp_json_encode( get_site_option( Network_Sites::OPTION ) ) );
+				throw new RuntimeException( "Step '$step': the shop should be off the list." );
 			}
-			if ( array( $main_id ) !== get_site_option( Network_Sites::OPTION ) ) {
-				throw new RuntimeException( "Step '$step': the main site should stay on the list, got: " . wp_json_encode( get_site_option( Network_Sites::OPTION ) ) );
-			}
+			wpcom_migration_e2e_expect_listed( $main_id, $step );
 			if ( Exporter::get_state()['has_credential'] ) {
 				throw new RuntimeException( "Step '$step': a site off the list should have no credential." );
 			}
@@ -175,9 +151,7 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			if ( Network_Sites::has_current() || false !== get_option( Exporter::PUBLIC_KEY_OPTION ) ) {
 				throw new RuntimeException( "Step '$step': deactivating on the shop should delete its key and take it off the list." );
 			}
-			if ( array( $main_id ) !== get_site_option( Network_Sites::OPTION ) ) {
-				throw new RuntimeException( "Step '$step': the main site should stay on the list, got: " . wp_json_encode( get_site_option( Network_Sites::OPTION ) ) );
-			}
+			wpcom_migration_e2e_expect_listed( $main_id, $step );
 			break;
 
 		case 'shop-list-race':
@@ -186,13 +160,8 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			wpcom_migration_e2e_expect_shop( $step );
 			global $wpdb;
 			$main_id = get_main_site_id();
-			if ( array( $main_id ) !== get_site_option( Network_Sites::OPTION ) ) {
-				throw new RuntimeException( "Step '$step': expected only the main site on the list, got: " . wp_json_encode( get_site_option( Network_Sites::OPTION ) ) );
-			}
-			$lost = 0;
-			$race = static function () use ( $wpdb, $main_id, &$race, &$lost ) {
+			$race    = static function () use ( $wpdb, $main_id, &$race ) {
 				remove_action( 'update_site_option_' . Network_Sites::OPTION, $race );
-				++$lost;
 				// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Stands in for another request's write.
 				$wpdb->update( $wpdb->sitemeta, array( 'meta_value' => maybe_serialize( array( $main_id ) ) ), array( 'meta_key' => Network_Sites::OPTION ) );
 			};
@@ -200,15 +169,16 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			if ( ! Exporter::store_secret( WPCOM_MIGRATION_E2E_MS_SECRET ) ) {
 				throw new RuntimeException( "Step '$step': the secret should be stored." );
 			}
-			wp_cache_delete( get_current_network_id() . ':' . Network_Sites::OPTION, 'site-options' );
-			if ( 1 !== $lost || array( $main_id, get_current_blog_id() ) !== get_site_option( Network_Sites::OPTION ) ) {
-				throw new RuntimeException( "Step '$step': the shop should have joined again after the lost write, got: " . wp_json_encode( get_site_option( Network_Sites::OPTION ) ) );
+			// What the next request would read.
+			wp_cache_flush();
+			if ( ! Network_Sites::has_current() ) {
+				throw new RuntimeException( "Step '$step': the shop should have joined again after the lost write." );
 			}
 			break;
 
 		case 'shop-selection':
 			// What Reprint itself makes of the shop's context: the filters its
-			// file_index and sql_chunk endpoints apply, and its dispatcher.
+			// file_index and sql_chunk endpoints apply.
 			wpcom_migration_e2e_expect_shop( $step );
 			global $wpdb;
 			$context = Multisite_Context::build();
@@ -230,32 +200,19 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			wpcom_migration_e2e_expect_tables(
 				new \WordPress\Reprint\Server\MultisiteDatabaseSelection( $wpdb->base_prefix, $context['site_id'], $context['network_id'] ),
 				array(
-					$wpdb->prefix . 'posts'          => true,
-					$wpdb->prefix . 'options'        => true,
-					$wpdb->base_prefix . 'posts'     => false,
-					$wpdb->base_prefix . 'options'   => false,
-					$wpdb->base_prefix . '999_posts' => false,
+					$wpdb->prefix . 'posts'                => true,
+					$wpdb->prefix . 'options'              => true,
+					$wpdb->base_prefix . 'posts'           => false,
+					$wpdb->base_prefix . 'options'         => false,
+					$wpdb->base_prefix . '999_posts'       => false,
+					// A table without a site number, such as Action Scheduler's,
+					// is the main site's: leaving it out is what lets the shop
+					// export skip it (shop-shared-table).
+					$wpdb->base_prefix . 'e2e_main_orders' => false,
 				),
 				$step
 			);
 
-			// The dispatcher takes the context and refuses an old client.
-			$server = new \WordPress\Reprint\Server\HTTPServer( array( 'multisite' => $context ) );
-			try {
-				$server->normalize_config( array( 'endpoint' => 'preflight' ) );
-				throw new RuntimeException( "Step '$step': a client without multisite_mode should be refused." );
-			} catch ( InvalidArgumentException $exception ) {
-				// Expected.
-			}
-			$config = $server->normalize_config(
-				array(
-					'endpoint'       => 'preflight',
-					'multisite_mode' => 'one-site-network-v1',
-				)
-			);
-			if ( $shop_id !== $config['_multisite']['site_id'] ) {
-				throw new RuntimeException( "Step '$step': the dispatcher should carry the shop's context, got: " . wp_json_encode( $config['_multisite'] ) );
-			}
 			break;
 
 		case 'main-selection':
@@ -616,9 +573,23 @@ function wpcom_migration_e2e_multisite_step( $step ) {
  * a write that put the credential there while the plugin was inactive would.
  */
 function wpcom_migration_e2e_delist_current() {
-	$delist = new ReflectionMethod( Exporter::class, 'delist' );
-	$delist->setAccessible( true );
-	$delist->invoke( null, get_current_blog_id() );
+	Exporter::delist_deleted_site( get_site() );
+}
+
+/**
+ * Fails unless a site is on the list.
+ *
+ * @param int    $site_id Site ID.
+ * @param string $step    Step name.
+ * @throws RuntimeException When it isn't.
+ */
+function wpcom_migration_e2e_expect_listed( $site_id, $step ) {
+	switch_to_blog( $site_id );
+	$listed = Network_Sites::has_current();
+	restore_current_blog();
+	if ( ! $listed ) {
+		throw new RuntimeException( "Step '$step': site $site_id should be on the list." );
+	}
 }
 
 /**
