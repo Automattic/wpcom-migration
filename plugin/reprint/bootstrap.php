@@ -15,11 +15,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-// Versions up to 6.78 cached WordPress.com's answer to which screen is main
-// in this option. Updates don't run the activation hook, so the first admin
-// load after one deletes it. Once it is gone, get_option() answers from the
-// object cache where there is one; delete_option() would always query.
-// Remove once no site runs 6.78 or earlier.
+// Versions from before wpcom-migration#31 cached WordPress.com's answer to
+// which screen is main in this option. Updates don't run the activation hook,
+// so the first admin load after one deletes it. Once it is gone, get_option()
+// answers from the object cache where there is one; delete_option() would
+// always query. Remove once no site runs a version from before #31. No version
+// number here: the release stamp refuses to run while the old one appears.
 add_action(
 	'admin_init',
 	function () {
