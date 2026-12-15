@@ -211,6 +211,7 @@ class Settings_Page {
 			// Where wp-admin puts notices: above the page, not inside the column.
 			echo '<div class="wpcom-migration-notices">';
 			$this->connection_section->render_result_notice();
+			\Automattic\WPCOM_Migration\Migration_Start::render_result_notice();
 			echo '</div>';
 		}
 		?>
@@ -224,12 +225,16 @@ class Settings_Page {
 	}
 
 	/**
-	 * Renders what goes under the heading. A user connected to WordPress.com
-	 * is sent on to it, or, without a key, to where a migration begins when no
-	 * site of theirs is waiting there; with a key stored, the primary button sends them on
-	 * too, while a secondary one still offers the connection; anyone else is
-	 * asked to connect, with the migration key as the fallback. Either way the
-	 * key button is there, adding one or managing the one stored.
+	 * Renders what goes under the heading. Where Migration_Start::can_start()
+	 * says so, a user connected to WordPress.com starts the migration here;
+	 * once started, the screen says so and sends them on to WordPress.com
+	 * until WordPress.com has installed the key, and then is as below.
+	 * Otherwise a connected user is sent on to it, or,
+	 * without a key, to where a migration begins when no site of theirs is
+	 * waiting there; with a key stored, the primary button sends them on too,
+	 * while a secondary one still offers the connection; anyone else is asked
+	 * to connect, with the migration key as the fallback. Either way the key
+	 * button is there, adding one or managing the one stored.
 	 */
 	private function render_body() {
 		if ( ! Access::can_migrate() ) {
@@ -248,9 +253,17 @@ class Settings_Page {
 		$section        = $this->connection_section;
 		$user_connected = null !== $section && \Automattic\WPCOM_Migration\Connection::is_user_connected();
 		$has_key        = '' !== Key_Page::stored_key();
-		$unmatched      = $user_connected && ! $has_key && \Automattic\WPCOM_Migration\Continue_Url::is_unmatched();
+		$started        = $user_connected && \Automattic\WPCOM_Migration\Migration_Start::is_enabled() && \Automattic\WPCOM_Migration\Migration_Start::is_started();
+		$starts_here    = ! $started && null !== $section && \Automattic\WPCOM_Migration\Migration_Start::can_start();
+		$unmatched      = ! $started && ! $starts_here && $user_connected && ! $has_key && \Automattic\WPCOM_Migration\Continue_Url::is_unmatched();
 
-		if ( $unmatched ) {
+		if ( $started ) {
+			self::render_sentence( __( 'Your migration has started. Follow it on WordPress.com. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
+			self::render_sentence( __( 'Keep this plugin active until the migration is done. We\'ll email you when your site is ready to preview.', 'wpcom-migration' ) );
+		} elseif ( $starts_here ) {
+			self::render_sentence( __( 'WordPress.com copies your posts, pages, media, themes, plugins, and settings into a free preview site. This site will stay online while we copy it.', 'wpcom-migration' ) );
+			self::render_sentence( __( 'Look over the preview, then choose a plan to keep it.', 'wpcom-migration' ) );
+		} elseif ( $unmatched ) {
 			self::render_sentence( __( 'Your site is connected. To migrate it, set up your new site on WordPress.com first.', 'wpcom-migration' ) );
 		} elseif ( $user_connected ) {
 			self::render_sentence( __( 'Your site is ready to migrate. Head over to WordPress.com to start and manage the migration. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
@@ -270,7 +283,11 @@ class Settings_Page {
 
 		echo '<div class="wpcom-migration-actions">';
 		if ( null !== $section ) {
-			if ( $unmatched ) {
+			if ( $started ) {
+				$section->render_continue_button();
+			} elseif ( $starts_here ) {
+				\Automattic\WPCOM_Migration\Migration_Start::render_start_button();
+			} elseif ( $unmatched ) {
 				$section->render_start_button();
 			} elseif ( $user_connected ) {
 				$section->render_continue_button();
