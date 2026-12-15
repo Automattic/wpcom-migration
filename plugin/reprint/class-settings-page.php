@@ -227,8 +227,9 @@ class Settings_Page {
 	/**
 	 * Renders what goes under the heading. Where Migration_Start::can_start()
 	 * says so, a user connected to WordPress.com starts the migration here;
-	 * once started, WordPress.com names the new site and the screen sends them
-	 * on to it, as below. Otherwise a connected user is sent on to it, or,
+	 * once started, the screen says so and sends them on to WordPress.com
+	 * until WordPress.com has installed the key, and then is as below.
+	 * Otherwise a connected user is sent on to it, or,
 	 * without a key, to where a migration begins when no site of theirs is
 	 * waiting there; with a key stored, the primary button sends them on too,
 	 * while a secondary one still offers the connection; anyone else is asked
@@ -252,10 +253,14 @@ class Settings_Page {
 		$section        = $this->connection_section;
 		$user_connected = null !== $section && \Automattic\WPCOM_Migration\Connection::is_user_connected();
 		$has_key        = '' !== Key_Page::stored_key();
-		$starts_here    = null !== $section && \Automattic\WPCOM_Migration\Migration_Start::can_start();
-		$unmatched      = ! $starts_here && $user_connected && ! $has_key && \Automattic\WPCOM_Migration\Continue_Url::is_unmatched();
+		$started        = $user_connected && \Automattic\WPCOM_Migration\Migration_Start::is_enabled() && \Automattic\WPCOM_Migration\Migration_Start::is_started();
+		$starts_here    = ! $started && null !== $section && \Automattic\WPCOM_Migration\Migration_Start::can_start();
+		$unmatched      = ! $started && ! $starts_here && $user_connected && ! $has_key && \Automattic\WPCOM_Migration\Continue_Url::is_unmatched();
 
-		if ( $starts_here ) {
+		if ( $started ) {
+			self::render_sentence( __( 'Your migration has started. Follow it on WordPress.com. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
+			self::render_sentence( __( 'Keep this plugin active until the migration is done. We\'ll email you when your site is ready to preview.', 'wpcom-migration' ) );
+		} elseif ( $starts_here ) {
 			self::render_sentence( __( 'WordPress.com copies your posts, pages, media, themes, plugins, and settings into a free preview site. This site will stay online while we copy it.', 'wpcom-migration' ) );
 			self::render_sentence( __( 'Look over the preview, then choose a plan to keep it.', 'wpcom-migration' ) );
 		} elseif ( $unmatched ) {
@@ -278,7 +283,9 @@ class Settings_Page {
 
 		echo '<div class="wpcom-migration-actions">';
 		if ( null !== $section ) {
-			if ( $starts_here ) {
+			if ( $started ) {
+				$section->render_continue_button();
+			} elseif ( $starts_here ) {
 				\Automattic\WPCOM_Migration\Migration_Start::render_start_button();
 			} elseif ( $unmatched ) {
 				$section->render_start_button();

@@ -44,6 +44,7 @@ add_action( 'jetpack_user_authorized', array( Continue_Url::class, 'forget' ) );
 // list of sites, so it runs at priority 5, before the exporter's hook at 10
 // empties the list.
 add_action( 'deactivate_' . plugin_basename( $wpcom_migration_plugin_file ), array( Connection::class, 'leave' ), 5 );
+add_action( 'deactivate_' . plugin_basename( $wpcom_migration_plugin_file ), array( Migration_Start::class, 'forget' ) );
 
 if ( is_admin() ) {
 	$wpcom_migration_settings_page = wpcom_migration_settings_page();

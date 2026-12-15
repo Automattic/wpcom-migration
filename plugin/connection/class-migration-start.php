@@ -54,6 +54,25 @@ class Migration_Start {
 	const CODE_QUERY_ARG = 'wpcom_migration_start_code';
 
 	/**
+	 * Option holding { user_id, started_at } once a start from this site
+	 * succeeded, until WordPress.com has installed the export key or
+	 * STARTED_TTL has passed. While it holds, nobody may start again: not a
+	 * second press before WordPress.com names the new site, and not another
+	 * administrator, whose own start would replace the key.
+	 *
+	 * @var string
+	 */
+	const STARTED_OPTION = 'wpcom_migration_start_started';
+
+	/**
+	 * Seconds a start holds off another without WordPress.com installing the
+	 * key, after which the start is taken to have gone nowhere.
+	 *
+	 * @var int
+	 */
+	const STARTED_TTL = 30 * MINUTE_IN_SECONDS;
+
+	/**
 	 * Seconds the request may take: it creates a site on WordPress.com.
 	 *
 	 * @var int
@@ -85,22 +104,56 @@ class Migration_Start {
 
 	/**
 	 * Whether the current user may start the migration here: the start is on,
-	 * the host verifies keys, they are connected, no migration key is stored,
-	 * and WordPress.com answered that no site of theirs is waiting.
+	 * the host verifies keys and certificates, they are connected, no start
+	 * from this site is under way, no migration key is stored, and
+	 * WordPress.com answered that no site of theirs is waiting.
 	 *
 	 * A stored key belongs to a site set up on WordPress.com, pasted here or
 	 * installed by WordPress.com, and so does a site WordPress.com names; the
 	 * user migrates to it from there, as before. A host without OpenSSL gets
-	 * its credential only by pasting, as before.
+	 * its credential only by pasting, as before. A host where the connection
+	 * skips certificate checks keeps the screen it had too: the start insists
+	 * on them, and would fail there every time.
 	 *
 	 * @return bool
 	 */
 	public static function can_start() {
 		return self::is_enabled()
 			&& Utils::key_auth_required()
+			&& ! (int) \Jetpack_Options::get_option( 'fallback_no_verify_ssl_certs' )
 			&& Connection::is_user_connected()
+			&& ! self::is_started()
 			&& '' === Key_Page::stored_key()
 			&& Continue_Url::is_unmatched();
+	}
+
+	/**
+	 * Whether a start from this site, by anyone, is under way: it succeeded,
+	 * and WordPress.com has neither installed the key since nor taken longer
+	 * than STARTED_TTL. Once the key is in place, the screen is the one for a
+	 * site whose key WordPress.com installed.
+	 *
+	 * @return bool
+	 */
+	public static function is_started() {
+		$started = get_option( self::STARTED_OPTION );
+		if ( ! is_array( $started ) || ! isset( $started['started_at'] ) ) {
+			return false;
+		}
+
+		if ( '' !== Key_Page::stored_key() || time() - (int) $started['started_at'] > self::STARTED_TTL ) {
+			self::forget();
+			return false;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Deletes the record of a start. Runs on deactivation.
+	 */
+	public static function forget() {
+		delete_option( self::STARTED_OPTION );
 	}
 
 	/**
@@ -123,10 +176,9 @@ class Migration_Start {
 		Continue_Url::forget();
 
 		// A post from a page loaded before the answer changed, or not from
-		// the page at all, gets the screen as it is now.
+		// the page at all, gets the screen as it is now, and says why.
 		if ( ! self::can_start() ) {
-			wp_safe_redirect( Connect_Page::page_url() );
-			exit;
+			self::redirect_with_notice( 'not_offered' );
 		}
 
 		$started = self::start();
@@ -135,8 +187,17 @@ class Migration_Start {
 		Continue_Url::forget();
 
 		if ( is_wp_error( $started ) ) {
-			self::redirect_with_notice( 'failed', $started->get_error_code() );
+			self::redirect_with_notice( self::is_retryable( $started ) ? 'failed' : 'refused', $started->get_error_code() );
 		}
+
+		update_option(
+			self::STARTED_OPTION,
+			array(
+				'user_id'    => get_current_user_id(),
+				'started_at' => time(),
+			),
+			false
+		);
 
 		self::redirect_with_notice( 'started' );
 	}
@@ -156,8 +217,9 @@ class Migration_Start {
 		);
 
 		// The connection package skips certificate checks on hosts where
-		// registration once failed them. Not for this request.
-		add_filter( 'jetpack_client_verify_ssl_certs', '__return_true' );
+		// registration once failed them. Not for this request. Last, so no
+		// other filter turns them off again.
+		add_filter( 'jetpack_client_verify_ssl_certs', array( __CLASS__, 'verify_ssl_certs' ), PHP_INT_MAX );
 		$response = Client::wpcom_json_api_request_as_user(
 			'/migration-plugin/start',
 			'2',
@@ -171,7 +233,7 @@ class Migration_Start {
 			$body,
 			'wpcom'
 		);
-		remove_filter( 'jetpack_client_verify_ssl_certs', '__return_true' );
+		remove_filter( 'jetpack_client_verify_ssl_certs', array( __CLASS__, 'verify_ssl_certs' ), PHP_INT_MAX );
 
 		if ( is_wp_error( $response ) ) {
 			return new WP_Error( 'wpcom_unreachable', $response->get_error_message(), array( 'transport_code' => $response->get_error_code() ) );
@@ -193,11 +255,36 @@ class Migration_Start {
 			return new WP_Error( $error_code, '', array( 'status' => $code ) );
 		}
 
-		if ( 200 > $code || ! is_array( $answer ) || ! isset( $answer['state'] ) || ! is_string( $answer['state'] ) ) {
+		if ( $code < 200 || $code >= 300 || ! is_array( $answer ) || ! isset( $answer['state'] ) || ! is_string( $answer['state'] ) ) {
 			return new WP_Error( 'unexpected_response', '' );
 		}
 
 		return true;
+	}
+
+	/**
+	 * Filters jetpack_client_verify_ssl_certs for the start's request. Its
+	 * own callback, so removing it leaves any the site added in place.
+	 *
+	 * @return bool
+	 */
+	public static function verify_ssl_certs() {
+		return true;
+	}
+
+	/**
+	 * Whether trying again may help: WordPress.com couldn't be reached or
+	 * failed, answered in a way it shouldn't, didn't know the plugin yet, or
+	 * asked to be asked later. Any other refusal stands.
+	 *
+	 * @param WP_Error $error Why the start failed.
+	 * @return bool
+	 */
+	private static function is_retryable( WP_Error $error ) {
+		$data   = $error->get_error_data();
+		$status = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
+
+		return 0 === $status || $status >= 500 || 429 === $status || 'source_not_ready' === $error->get_error_code();
 	}
 
 	/**
@@ -244,6 +331,17 @@ class Migration_Start {
 		} elseif ( 'not_connected' === $result ) {
 			$message = esc_html__( 'Connect this site to WordPress.com before you migrate it.', 'wpcom-migration' );
 			$type    = 'error';
+		} elseif ( 'not_offered' === $result ) {
+			$message = esc_html__( 'The migration can\'t be started from here right now. Follow the steps below instead.', 'wpcom-migration' );
+			$type    = 'warning';
+		} elseif ( 'refused' === $result ) {
+			$message = '<strong>' . esc_html__( 'WordPress.com could not start the migration.', 'wpcom-migration' ) . '</strong> '
+				. sprintf(
+					/* translators: %s: error code. */
+					esc_html__( 'Error code: %s. If it happens again, contact WordPress.com support with this code.', 'wpcom-migration' ),
+					'<code>' . esc_html( '' !== $code ? $code : 'unknown' ) . '</code>'
+				);
+			$type = 'error';
 		} elseif ( 'failed' === $result ) {
 			$message = '<strong>' . esc_html__( 'The migration could not start.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
@@ -290,7 +388,8 @@ class Migration_Start {
 	/**
 	 * Redirects back to the screen with a result code and exits.
 	 *
-	 * @param string $result One of started, not_connected, failed.
+	 * @param string $result One of started, not_connected, not_offered,
+	 *                       failed or refused.
 	 * @param string $code   Error code to show alongside a failure, if any.
 	 */
 	private static function redirect_with_notice( $result, $code = '' ) {
