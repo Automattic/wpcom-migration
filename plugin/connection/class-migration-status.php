@@ -1,0 +1,459 @@
+<?php
+/**
+ * How the migration of this site is going, as WordPress.com reports it.
+ *
+ * @package wpcom-migration
+ */
+
+namespace Automattic\WPCOM_Migration;
+
+use Automattic\Jetpack\Connection\Client;
+use Automattic\WPCOM_Migration\Reprint\REST_Controller;
+use WP_REST_Response;
+use WP_REST_Server;
+
+/**
+ * Asks WordPress.com for the state of this site's migration, however it was
+ * started, and serves it to the screen and to the screen's script.
+ *
+ * Fetches GET /migration-plugin/status signed with the current user's token,
+ * since the answer is theirs: it looks at their sites. Checks certificates
+ * whatever the connection's setting, as the start does. Keeps the answer in a
+ * transient per user, for as long as WordPress.com says to wait before asking
+ * again. A failed fetch is kept as unknown, never as no migration, and asked
+ * again after RETRY_AFTER.
+ *
+ * Everything in the answer is display data. Only the fields the screen shows
+ * are kept, text is escaped where it's printed, and links are kept only when
+ * they lead to WordPress.com over https.
+ */
+class Migration_Status {
+
+	/**
+	 * Every state WordPress.com reports. An answer with another is not
+	 * understood.
+	 *
+	 * @var string[]
+	 */
+	const STATES = array( 'none', 'ready', 'creating_site', 'running', 'paused', 'failed', 'completed', 'cancelled' );
+
+	/**
+	 * States in which the migration moves on its own, so the screen's script
+	 * asks again until it changes.
+	 *
+	 * @var string[]
+	 */
+	const UNDER_WAY_STATES = array( 'ready', 'creating_site', 'running' );
+
+	/**
+	 * States in which the migration stopped and waits for the user on
+	 * WordPress.com.
+	 *
+	 * @var string[]
+	 */
+	const ATTENTION_STATES = array( 'paused', 'failed' );
+
+	/**
+	 * Transient name, before the user ID, holding { status }: the trimmed
+	 * answer, or null when it is unknown.
+	 *
+	 * @var string
+	 */
+	const TRANSIENT_PREFIX = 'wpcom_migration_status_';
+
+	/**
+	 * Seconds until the next attempt after a failed fetch.
+	 *
+	 * @var int
+	 */
+	const RETRY_AFTER = MINUTE_IN_SECONDS;
+
+	/**
+	 * Seconds an answer is kept when WordPress.com doesn't say when to ask
+	 * again: it has nothing under way. Short, so a migration set up on
+	 * WordPress.com shows here soon.
+	 *
+	 * @var int
+	 */
+	const SETTLED_TTL = MINUTE_IN_SECONDS;
+
+	/**
+	 * Fewest seconds an answer is kept, and the script waits between asks.
+	 *
+	 * @var int
+	 */
+	const MIN_TTL = 5;
+
+	/**
+	 * Most seconds an answer is kept.
+	 *
+	 * @var int
+	 */
+	const MAX_TTL = HOUR_IN_SECONDS;
+
+	/**
+	 * Seconds the request may take: the screen waits for it.
+	 *
+	 * @var int
+	 */
+	const TIMEOUT = 3;
+
+	/**
+	 * Hosts whose links the screen follows, and their subdomains.
+	 *
+	 * @var string[]
+	 */
+	const LINK_HOSTS = array( 'wordpress.com', 'wpcomstaging.com' );
+
+	/**
+	 * Script handle for migration-status.js.
+	 *
+	 * @var string
+	 */
+	const SCRIPT_HANDLE = 'wpcom-migration-status';
+
+	/**
+	 * The status for this request: an array, null when unknown, or false
+	 * until looked up.
+	 *
+	 * @var array|null|false
+	 */
+	private static $status = false;
+
+	/**
+	 * Registers the script's route.
+	 */
+	public static function init() {
+		add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
+	}
+
+	/**
+	 * Registers GET wpcom-migration/v1/migration/status, the script's way to
+	 * learn that the state changed.
+	 */
+	public static function register_routes() {
+		register_rest_route(
+			'wpcom-migration/v1',
+			'/migration/status',
+			array(
+				array(
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => array( __CLASS__, 'rest_status' ),
+					'permission_callback' => array( new REST_Controller(), 'permission_check' ),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Answers the script: the state, the progress message and when to ask
+	 * again. A state of null means unknown, or not shown here.
+	 *
+	 * @return WP_REST_Response
+	 */
+	public static function rest_status() {
+		$status = self::current();
+
+		return new WP_REST_Response(
+			array(
+				'state'      => null === $status ? null : $status['state'],
+				'message'    => null === $status ? '' : $status['message'],
+				'poll_after' => self::poll_after( $status ),
+			)
+		);
+	}
+
+	/**
+	 * The current user's status of this site's migration: { state, message,
+	 * findings, manage_url, preview, domain, poll_after }, or null when it's
+	 * unknown or not asked for. It is asked for only while the start is
+	 * switched on and the user is connected.
+	 *
+	 * @return array|null
+	 */
+	public static function current() {
+		if ( ! Migration_Start::is_enabled() || ! Connection::is_user_connected() ) {
+			return null;
+		}
+
+		if ( false === self::$status ) {
+			self::$status = self::lookup();
+		}
+
+		return self::$status;
+	}
+
+	/**
+	 * Whether WordPress.com reports a migration of this site that isn't over
+	 * or called off: one under way, waiting for the user, or completed. The
+	 * screen then shows it, and offers no start.
+	 *
+	 * @return bool
+	 */
+	public static function reports_migration() {
+		$status = self::current();
+		return null !== $status && ! in_array( $status['state'], array( 'none', 'cancelled' ), true );
+	}
+
+	/**
+	 * Whether WordPress.com reports that the latest migration of this site was
+	 * called off.
+	 *
+	 * @return bool
+	 */
+	public static function is_cancelled() {
+		$status = self::current();
+		return null !== $status && 'cancelled' === $status['state'];
+	}
+
+	/**
+	 * Seconds the script waits before asking again.
+	 *
+	 * @param array|null $status A status, or null when unknown.
+	 * @return int
+	 */
+	public static function poll_after( $status ) {
+		if ( null === $status ) {
+			return self::RETRY_AFTER;
+		}
+
+		return null === $status['poll_after'] ? self::SETTLED_TTL : $status['poll_after'];
+	}
+
+	/**
+	 * Deletes the current user's stored answer, so the next check asks
+	 * again. Runs when a start succeeds or fails.
+	 */
+	public static function forget() {
+		self::$status = false;
+		delete_transient( self::transient() );
+	}
+
+	/**
+	 * Deletes every user's stored answer. Runs on deactivation. With a
+	 * persistent object cache the transients aren't in the database; they run
+	 * out on their own.
+	 */
+	public static function forget_all() {
+		global $wpdb;
+
+		self::$status = false;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- No API deletes transients by prefix.
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+				$wpdb->esc_like( '_transient_' . self::TRANSIENT_PREFIX ) . '%',
+				$wpdb->esc_like( '_transient_timeout_' . self::TRANSIENT_PREFIX ) . '%'
+			)
+		);
+	}
+
+	/**
+	 * The current user's transient name.
+	 *
+	 * @return string
+	 */
+	public static function transient() {
+		return self::TRANSIENT_PREFIX . get_current_user_id();
+	}
+
+	/**
+	 * Enqueues the script that asks again while the migration moves, and
+	 * reloads the screen when its state changes. The screen calls it while it
+	 * renders; the script goes in the footer.
+	 *
+	 * @param string $state The state the screen shows: one of STATES.
+	 */
+	public static function enqueue_script( $state ) {
+		$plugin_file = dirname( __DIR__ ) . '/wpcom_migration.php';
+		$plugin_data = get_file_data( $plugin_file, array( 'Version' => 'Version' ) );
+		$version     = '' !== $plugin_data['Version'] ? $plugin_data['Version'] : false;
+
+		wp_enqueue_script(
+			self::SCRIPT_HANDLE,
+			plugins_url( 'connection/migration-status.js', $plugin_file ),
+			array(),
+			$version,
+			true
+		);
+		wp_add_inline_script(
+			self::SCRIPT_HANDLE,
+			'var wpcomMigrationStatus = ' . wp_json_encode(
+				array(
+					'url'       => rest_url( 'wpcom-migration/v1/migration/status' ),
+					'nonce'     => wp_create_nonce( 'wp_rest' ),
+					'state'     => $state,
+					'pollAfter' => self::poll_after( self::current() ),
+				)
+			) . ';',
+			'before'
+		);
+	}
+
+	/**
+	 * The stored status while it is fresh, else a fetched one.
+	 *
+	 * @return array|null
+	 */
+	private static function lookup() {
+		$stored = get_transient( self::transient() );
+		if ( is_array( $stored ) && array_key_exists( 'status', $stored ) ) {
+			return is_array( $stored['status'] ) ? $stored['status'] : null;
+		}
+
+		$status = self::fetch();
+		set_transient( self::transient(), array( 'status' => $status ), null === $status ? self::RETRY_AFTER : self::poll_after( $status ) );
+
+		return $status;
+	}
+
+	/**
+	 * Asks WordPress.com, as the current user.
+	 *
+	 * @return array|null The trimmed answer, or null when it is missing or not
+	 *                    understood.
+	 */
+	private static function fetch() {
+		$path = add_query_arg( 'source_url', rawurlencode( home_url() ), '/migration-plugin/status' );
+
+		// As for the start: certificates are checked, whatever the connection
+		// package's fallback says.
+		add_filter( 'jetpack_client_verify_ssl_certs', array( Migration_Start::class, 'verify_ssl_certs' ), PHP_INT_MAX );
+		$response = Client::wpcom_json_api_request_as_user(
+			$path,
+			'2',
+			array(
+				'method'      => 'GET',
+				'timeout'     => self::TIMEOUT,
+				'sslverify'   => true,
+				// The endpoint never redirects.
+				'redirection' => 0,
+			),
+			null,
+			'wpcom'
+		);
+		remove_filter( 'jetpack_client_verify_ssl_certs', array( Migration_Start::class, 'verify_ssl_certs' ), PHP_INT_MAX );
+
+		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+			return null;
+		}
+
+		return self::trim( json_decode( wp_remote_retrieve_body( $response ), true ) );
+	}
+
+	/**
+	 * Keeps the fields the screen shows from an answer, each checked for its
+	 * type, and links only to WordPress.com.
+	 *
+	 * @param mixed $answer The decoded answer.
+	 * @return array|null The status, or null when the answer has no known state.
+	 */
+	private static function trim( $answer ) {
+		if ( ! is_array( $answer ) || ! isset( $answer['state'] ) || ! in_array( $answer['state'], self::STATES, true ) ) {
+			return null;
+		}
+
+		$findings = array();
+		if ( isset( $answer['findings'] ) && is_array( $answer['findings'] ) ) {
+			foreach ( $answer['findings'] as $finding ) {
+				$label = self::text( $finding, 'label' );
+				if ( '' !== $label ) {
+					$findings[] = $label;
+				}
+			}
+		}
+
+		$preview = null;
+		if ( isset( $answer['preview'] ) && is_array( $answer['preview'] ) ) {
+			$expires_at = strtotime( self::text( $answer['preview'], 'expires_at' ) );
+			$preview    = array(
+				'share_url'  => self::link( $answer['preview'], 'share_url' ),
+				'keep_url'   => self::link( $answer['preview'], 'keep_url' ),
+				'expires_at' => false === $expires_at ? null : $expires_at,
+			);
+		}
+
+		$domain = null;
+		if ( isset( $answer['domain'] ) && is_array( $answer['domain'] ) ) {
+			$domain = array(
+				'source_domain' => self::text( $answer['domain'], 'source_domain' ),
+				'connect_url'   => self::link( $answer['domain'], 'connect_url' ),
+			);
+		}
+
+		$poll_after = isset( $answer['poll_after'] ) && is_int( $answer['poll_after'] )
+			? max( self::MIN_TTL, min( self::MAX_TTL, $answer['poll_after'] ) )
+			: null;
+
+		return array(
+			'state'      => $answer['state'],
+			'message'    => self::text( $answer['progress'] ?? null, 'message' ),
+			'findings'   => array_slice( array_values( array_unique( $findings ) ), 0, 10 ),
+			'manage_url' => self::link( $answer['site'] ?? null, 'manage_url' ),
+			'preview'    => $preview,
+			'domain'     => $domain,
+			'poll_after' => $poll_after,
+		);
+	}
+
+	/**
+	 * A field's text, on one line, or '' when it isn't a string.
+	 *
+	 * @param mixed  $fields An array of fields, or anything else.
+	 * @param string $key    The field.
+	 * @return string
+	 */
+	private static function text( $fields, $key ) {
+		if ( ! is_array( $fields ) || ! isset( $fields[ $key ] ) || ! is_string( $fields[ $key ] ) ) {
+			return '';
+		}
+
+		return sanitize_text_field( $fields[ $key ] );
+	}
+
+	/**
+	 * A field's link when it leads to WordPress.com over https, else ''.
+	 *
+	 * @param mixed  $fields An array of fields, or anything else.
+	 * @param string $key    The field.
+	 * @return string
+	 */
+	private static function link( $fields, $key ) {
+		if ( ! is_array( $fields ) || ! isset( $fields[ $key ] ) || ! is_string( $fields[ $key ] ) ) {
+			return '';
+		}
+
+		return self::is_wordpress_com_url( $fields[ $key ] ) ? $fields[ $key ] : '';
+	}
+
+	/**
+	 * Whether a URL is https on one of LINK_HOSTS or their subdomains, with
+	 * no credentials or port in it.
+	 *
+	 * @param string $url The URL.
+	 * @return bool
+	 */
+	public static function is_wordpress_com_url( $url ) {
+		$parts = wp_parse_url( $url );
+		if ( ! is_array( $parts ) || 'https' !== ( $parts['scheme'] ?? '' ) || ! isset( $parts['host'] )
+			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) ) {
+			return false;
+		}
+
+		// Only what a browser reads as the same address: no backslashes,
+		// whitespace or control characters for it to reinterpret.
+		if ( 1 === preg_match( '#[\\\\\s\x00-\x1f\x7f]#', $url ) ) {
+			return false;
+		}
+
+		$host = strtolower( $parts['host'] );
+		foreach ( self::LINK_HOSTS as $allowed ) {
+			if ( $host === $allowed || substr( $host, -strlen( '.' . $allowed ) ) === '.' . $allowed ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+}

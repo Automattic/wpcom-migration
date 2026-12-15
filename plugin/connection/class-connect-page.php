@@ -299,14 +299,15 @@ class Connect_Page {
 	}
 
 	/**
-	 * Renders a primary button leading to WordPress.com.
+	 * Renders a button leading to WordPress.com. The screen's status shares it.
 	 *
-	 * @param string $url   Where it leads.
-	 * @param string $label What it reads.
+	 * @param string $url       Where it leads.
+	 * @param string $label     What it reads.
+	 * @param bool   $secondary Whether it is the secondary button.
 	 */
-	private static function render_wpcom_button( $url, $label ) {
+	public static function render_wpcom_button( $url, $label, $secondary = false ) {
 		?>
-		<a class="wpcom-migration-button" target="_top" href="<?php echo esc_url( $url ); ?>">
+		<a class="wpcom-migration-button<?php echo $secondary ? ' wpcom-migration-button--secondary' : ''; ?>" target="_top" href="<?php echo esc_url( $url ); ?>">
 			<?php echo esc_html( $label ); ?>
 			<svg class="wpcom-migration-button__icon" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M1.5 8.5l7-7M3 1.5h5.5V7" /></svg>
 		</a>

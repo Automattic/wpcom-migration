@@ -1,8 +1,9 @@
 <?php
 /**
- * Drives starting the migration from the screen inside Playground, one step
- * per runPHP call. http-mock.php answers WordPress.com's destination and
- * start endpoints with what each step stores.
+ * Drives starting the migration from the screen, and showing how it goes,
+ * inside Playground, one step per runPHP call. http-mock.php answers
+ * WordPress.com's destination, start and status endpoints with what each step
+ * stores.
  *
  * The form handler redirects and exits, so a step that posts to it is
  * followed by one that checks where it went. Each step sets the answers it
@@ -18,6 +19,7 @@
 
 use Automattic\WPCOM_Migration\Continue_Url;
 use Automattic\WPCOM_Migration\Migration_Start;
+use Automattic\WPCOM_Migration\Migration_Status;
 use Automattic\WPCOM_Migration\Reprint\Exporter;
 use WordPress\Reprint\Server\PublicKeyServer;
 use WordPress\Reprint\Server\Utils;
@@ -29,6 +31,8 @@ require_once __DIR__ . '/connection-steps.php';
 const WPCOM_MIGRATION_E2E_MATCHED = '{"matched":true,"url":"https://my.wordpress.com/sites/example.wordpress.com","ttl":3600}';
 // The preview site WordPress.com makes, once it names it.
 const WPCOM_MIGRATION_E2E_PREVIEW = '{"matched":true,"url":"https://my.wordpress.com/sites/preview-e2e.wordpress.com","ttl":300}';
+// Where WordPress.com's status sends the user to follow the migration.
+const WPCOM_MIGRATION_E2E_MANAGE_URL = 'https://my.wordpress.com/sites/preview-e2e.wordpress.com';
 
 /**
  * Runs one step.
@@ -480,6 +484,343 @@ function wpcom_migration_e2e_start_step( $step ) {
 			}
 			break;
 
+		case 'status-started-behind':
+			// Started here, and WordPress.com doesn't report it yet: the
+			// screen says it started, and its script asks again.
+			wpcom_migration_e2e_mark_started();
+			wpcom_migration_e2e_status( null );
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'Your migration has started. Follow it on WordPress.com.', $step );
+			wpcom_migration_e2e_expect_script( 'none', $step );
+			break;
+
+		case 'status-under-way':
+			// Once WordPress.com reports it, the screen shows its progress, as
+			// plain text, and leads to the site WordPress.com names.
+			wpcom_migration_e2e_mark_started();
+			wpcom_migration_e2e_status(
+				array(
+					'state'      => 'running',
+					'progress'   => array( 'message' => '<script>alert(1)</script>Copying media' ),
+					'site'       => array( 'manage_url' => WPCOM_MIGRATION_E2E_MANAGE_URL ),
+					'poll_after' => 5,
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'Your migration is under way.', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'aria-live="polite">Copying media</p>', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'alert(1)', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'href="' . WPCOM_MIGRATION_E2E_MANAGE_URL . '"', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Your migration has started.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Add Migration Key', $step );
+			wpcom_migration_e2e_expect_primary_count( $html, 1, $step );
+			wpcom_migration_e2e_expect_script( 'running', $step );
+			Migration_Start::forget();
+			break;
+
+		case 'status-set-up-elsewhere':
+			// A migration set up on WordPress.com, with the key it installed,
+			// shows the same way, in place of "head over to WordPress.com".
+			Exporter::store_public_key( PublicKeyServer::assert_valid_public_key( wpcom_migration_e2e_public_key() ), 'api' );
+			wpcom_migration_e2e_destination( WPCOM_MIGRATION_E2E_MATCHED );
+			wpcom_migration_e2e_status(
+				array(
+					'state' => 'creating_site',
+					'site'  => array( 'manage_url' => 'https://my.wordpress.com/sites/example.wordpress.com' ),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'Your migration is under way.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Your site is ready to migrate.', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Manage Migration Key', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'class="wpcom-migration-guidance wpcom-migration-progress" aria-live="polite" hidden', $step );
+
+			// With the start switched off, the screen is the one it was, and
+			// WordPress.com isn't asked.
+			remove_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			update_option( 'wpcom_migration_e2e_status_requests', 0 );
+			Migration_Status::forget();
+			$html = wpcom_migration_e2e_render_connect_page();
+			wpcom_migration_e2e_expect_contains( $html, 'Your site is ready to migrate.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Your migration is under way.', $step );
+			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
+			Exporter::discard_public_key();
+			wpcom_migration_e2e_destination( null );
+			break;
+
+		case 'status-links':
+			// Only https links to WordPress.com are followed: the button
+			// falls back to the default one.
+			$refused = array(
+				'http://my.wordpress.com/sites/x',
+				'https://wordpress.com.e2e.example/',
+				'https://e2e.example/?https://wordpress.com/',
+				'https://user:pass@wordpress.com/',
+				'https://wordpress.com:8443/',
+				'https://e2e.example\\@wordpress.com/',
+				'javascript://wordpress.com/%0Aalert(1)',
+				'//wordpress.com/',
+				'https://evilwordpress.com/',
+			);
+			foreach ( $refused as $url ) {
+				if ( Migration_Status::is_wordpress_com_url( $url ) ) {
+					throw new RuntimeException( "Step '$step': should refuse $url" );
+				}
+			}
+			foreach ( array( 'https://wordpress.com/setup/', 'https://my.wordpress.com/sites/x', 'https://preview-e2e.wpcomstaging.com/?share=a' ) as $url ) {
+				if ( ! Migration_Status::is_wordpress_com_url( $url ) ) {
+					throw new RuntimeException( "Step '$step': should allow $url" );
+				}
+			}
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_status(
+				array(
+					'state' => 'running',
+					'site'  => array( 'manage_url' => 'https://e2e.example/phish' ),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_not_contains( $html, 'e2e.example/phish', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'href="https://my.wordpress.com/sites"', $step );
+			break;
+
+		case 'status-needs-attention':
+			wpcom_migration_e2e_status(
+				array(
+					'state'      => 'failed',
+					'findings'   => array(
+						array( 'label' => 'We couldn\'t reach your site' ),
+						array( 'label' => '<img src=x onerror=alert(1)>Disk full' ),
+						array( 'code' => 'no_label' ),
+						'not a finding',
+					),
+					'site'       => array( 'manage_url' => WPCOM_MIGRATION_E2E_MANAGE_URL ),
+					'poll_after' => 30,
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'needs your attention', $step );
+			wpcom_migration_e2e_expect_contains( $html, '<li>We couldn&#039;t reach your site</li>', $step );
+			wpcom_migration_e2e_expect_contains( $html, '<li>Disk full</li>', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'onerror', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'href="' . WPCOM_MIGRATION_E2E_MANAGE_URL . '"', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
+			wpcom_migration_e2e_expect_script( 'failed', $step );
+			break;
+
+		case 'status-preview':
+			wpcom_migration_e2e_status(
+				array(
+					'state'      => 'completed',
+					'site'       => array( 'manage_url' => WPCOM_MIGRATION_E2E_MANAGE_URL ),
+					'preview'    => array(
+						'share_url'  => 'https://preview-e2e.wordpress.com/?share=abc',
+						'keep_url'   => 'https://wordpress.com/setup/plan-upgrade/plans?siteSlug=preview-e2e.wordpress.com&hide_free_plan=1',
+						'expires_at' => '2027-01-31T12:00:00+00:00',
+					),
+					'poll_after' => null,
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'copied into a free preview site', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Preview your site', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'href="https://preview-e2e.wordpress.com/?share=abc"', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Keep this site', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'href="https://wordpress.com/setup/plan-upgrade/plans?siteSlug=preview-e2e.wordpress.com&#038;hide_free_plan=1"', $step );
+			wpcom_migration_e2e_expect_contains( $html, '<strong>' . wp_date( get_option( 'date_format' ), strtotime( '2027-01-31T12:00:00+00:00' ) ) . '</strong>', $step );
+			wpcom_migration_e2e_expect_primary_count( $html, 1, $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
+			// Finished: nothing changes on its own, so nothing asks again.
+			wpcom_migration_e2e_expect_script( null, $step );
+			break;
+
+		case 'status-kept':
+			wpcom_migration_e2e_status(
+				array(
+					'state'   => 'completed',
+					'site'    => array( 'manage_url' => WPCOM_MIGRATION_E2E_MANAGE_URL ),
+					'preview' => null,
+					'domain'  => array(
+						'source_domain' => 'example.com',
+						'connect_url'   => 'https://wordpress.com/setup/domain/use-my-domain?siteSlug=preview-e2e.wordpress.com&initialQuery=example.com&step=transfer-or-connect',
+					),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'Your site is on WordPress.com.', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Connect example.com', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'until your domain points to WordPress.com', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'href="https://wordpress.com/setup/domain/use-my-domain?siteSlug=preview-e2e.wordpress.com&#038;initialQuery=example.com&#038;step=transfer-or-connect"', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Preview your site', $step );
+			wpcom_migration_e2e_expect_primary_count( $html, 1, $step );
+			break;
+
+		case 'start-status-reported':
+			// A migration WordPress.com reports, even one completed, isn't
+			// started again from here.
+			wpcom_migration_e2e_status(
+				array(
+					'state'   => 'completed',
+					'preview' => null,
+				)
+			);
+			wpcom_migration_e2e_post_start(); // Redirects and exits.
+			throw new RuntimeException( "Step '$step': the handler should redirect." );
+
+		case 'assert-status-reported':
+			wpcom_migration_e2e_expect_turned_away( $step );
+			break;
+
+		case 'status-cancelled':
+			// Called off on WordPress.com: the start here is over, and the
+			// screen offers another.
+			wpcom_migration_e2e_mark_started();
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_status( array( 'state' => 'cancelled' ) );
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Your migration has started.', $step );
+			wpcom_migration_e2e_expect_not_started( $step );
+			break;
+
+		case 'status-unknown':
+			// No answer isn't no migration: the screen is as it would be
+			// without the status, and asks again only after a while.
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_status( 'fail' );
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_not_contains( $html, 'Your migration is under way.', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
+			$stored = get_transient( Migration_Status::transient() );
+			if ( ! is_array( $stored ) || null !== $stored['status'] ) {
+				throw new RuntimeException( "Step '$step': an unknown status should be kept as unknown: " . wp_json_encode( $stored ) );
+			}
+			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+
+			foreach ( array( '<html>Bad gateway</html>', '{"state":"exploded"}', '{"progress":{"message":"x"}}' ) as $body ) {
+				wpcom_migration_e2e_status( $body );
+				if ( null !== Migration_Status::current() ) {
+					throw new RuntimeException( "Step '$step': should not understand $body" );
+				}
+			}
+			break;
+
+		case 'status-request':
+			// Signed as the user, for this site, with certificates checked
+			// even where the connection skips them.
+			Jetpack_Options::update_option( 'fallback_no_verify_ssl_certs', 1 );
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			$status = Migration_Status::current();
+			Jetpack_Options::update_option( 'fallback_no_verify_ssl_certs', 0 );
+			$last = get_option( 'wpcom_migration_e2e_status_last' );
+			if ( 'running' !== $status['state'] || 'GET' !== $last['method'] || true !== $last['sslverify'] || 0 !== $last['redirection'] ) {
+				throw new RuntimeException( "Step '$step': unexpected request: " . wp_json_encode( $last ) );
+			}
+			if ( false === strpos( $last['url'], 'source_url=' . rawurlencode( rawurlencode( home_url() ) ) ) && false === strpos( $last['url'], 'source_url=' . rawurlencode( home_url() ) ) ) {
+				throw new RuntimeException( "Step '$step': the request should name this site: " . $last['url'] );
+			}
+			if ( false !== has_filter( 'jetpack_client_verify_ssl_certs', array( Migration_Start::class, 'verify_ssl_certs' ) ) ) {
+				throw new RuntimeException( "Step '$step': the filter should be removed after the request." );
+			}
+			break;
+
+		case 'status-route':
+			// The script's route answers whoever may migrate the site, with
+			// the REST nonce, and only with what the script needs.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status(
+				array(
+					'state'      => 'running',
+					'progress'   => array( 'message' => 'Copying media' ),
+					'site'       => array( 'manage_url' => WPCOM_MIGRATION_E2E_MANAGE_URL ),
+					'poll_after' => 1,
+				)
+			);
+			$response = wpcom_migration_e2e_status_route( true );
+			wpcom_migration_e2e_expect_rest_status( $response, 200, $step );
+			$expected = array(
+				'state'      => 'running',
+				'message'    => 'Copying media',
+				'poll_after' => Migration_Status::MIN_TTL,
+			);
+			if ( $expected !== $response->get_data() ) {
+				throw new RuntimeException( "Step '$step': unexpected answer: " . wp_json_encode( $response->get_data() ) );
+			}
+
+			wpcom_migration_e2e_status( 'fail' );
+			$response = wpcom_migration_e2e_status_route( true );
+			wpcom_migration_e2e_expect_rest_status( $response, 200, $step );
+			if ( null !== $response->get_data()['state'] ) {
+				throw new RuntimeException( "Step '$step': an unknown status should answer no state: " . wp_json_encode( $response->get_data() ) );
+			}
+			break;
+
+		case 'status-route-no-nonce':
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			update_option( 'wpcom_migration_e2e_status_requests', 0 );
+			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_status_route( false ), 403, $step );
+			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
+			break;
+
+		case 'status-route-editor':
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			$editor_id = wpcom_migration_e2e_user( 'e2e-editor', 'editor' );
+			wp_set_current_user( $editor_id );
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			update_option( 'wpcom_migration_e2e_status_requests', 0 );
+			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_status_route( true ), 403, $step );
+			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
+			break;
+
+		case 'start-limit-reached':
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_answer(
+				409,
+				array(
+					'code'    => 'preview_site_limit_reached',
+					'message' => 'Confirm your email.',
+					'data'    => array(
+						'status' => 409,
+						'reason' => 'email_unconfirmed',
+					),
+				)
+			);
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_post_start(); // Redirects and exits.
+			throw new RuntimeException( "Step '$step': the handler should redirect." );
+
+		case 'assert-limit-reached':
+			$location = (string) get_option( 'wpcom_migration_e2e_last_redirect' );
+			wp_parse_str( (string) wp_parse_url( $location, PHP_URL_QUERY ), $query );
+			if ( 'refused' !== ( $query[ Migration_Start::NOTICE_QUERY_ARG ] ?? '' )
+				|| 'preview_site_limit_reached' !== ( $query[ Migration_Start::CODE_QUERY_ARG ] ?? '' )
+				|| 'email_unconfirmed' !== ( $query[ Migration_Start::REASON_QUERY_ARG ] ?? '' ) ) {
+				throw new RuntimeException( "Step '$step': unexpected redirect: " . $location );
+			}
+			wpcom_migration_e2e_expect_not_started( $step );
+			break;
+
+		case 'render-refusals':
+			// Refusals WordPress.com explains get plain words; others keep
+			// their code.
+			$cases = array(
+				array( 'refused', 'preview_site_limit_reached', 'email_unconfirmed', 'Confirm your email address first.' ),
+				array( 'refused', 'preview_site_limit_reached', 'too_many_previews', 'You have too many free preview sites.' ),
+				array( 'failed', 'preview_site_rate_limited', '', 'Too many preview sites were created recently.' ),
+				array( 'refused', 'preview_site_blocked', '', '<code>preview_site_blocked</code>' ),
+				array( 'refused', 'preview_site_limit_reached', 'e2e_new_reason', '<code>preview_site_limit_reached</code>' ),
+			);
+			foreach ( $cases as $case ) {
+				$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = $case[0];
+				$_GET[ Migration_Start::CODE_QUERY_ARG ]   = $case[1];
+				$_GET[ Migration_Start::REASON_QUERY_ARG ] = $case[2];
+				wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), $case[3], $step );
+			}
+			break;
+
 		default:
 			throw new RuntimeException( 'Unknown start step: ' . $step );
 	}
@@ -509,6 +850,76 @@ function wpcom_migration_e2e_destination( $body ) {
 		update_option( 'wpcom_migration_e2e_destination_response', $body );
 	}
 	Continue_Url::forget();
+	Migration_Status::forget();
+}
+
+/**
+ * Sets what the status endpoint answers, and forgets the stored answer so the
+ * next check asks.
+ *
+ * @param array|string|null $body A body to encode, a raw body, "fail" for no
+ *                                answer, or null for the mock's default: no
+ *                                migration.
+ */
+function wpcom_migration_e2e_status( $body ) {
+	if ( null === $body ) {
+		delete_option( 'wpcom_migration_e2e_status_response' );
+	} else {
+		update_option( 'wpcom_migration_e2e_status_response', is_array( $body ) ? wp_json_encode( $body ) : $body );
+	}
+	update_option( 'wpcom_migration_e2e_status_requests', 0 );
+	Migration_Status::forget();
+}
+
+/**
+ * Records a start from this site by user 1, just now.
+ */
+function wpcom_migration_e2e_mark_started() {
+	update_option(
+		Migration_Start::STARTED_OPTION,
+		array(
+			'user_id'    => 1,
+			'started_at' => time(),
+		)
+	);
+}
+
+/**
+ * Fails unless the screen enqueued the status script for a state, or, given
+ * null, didn't enqueue it.
+ *
+ * @param string|null $state The state the script should know, or null.
+ * @param string      $step  Step name, for the message.
+ * @throws RuntimeException When it differs.
+ */
+function wpcom_migration_e2e_expect_script( $state, $step ) {
+	$enqueued = wp_script_is( Migration_Status::SCRIPT_HANDLE, 'enqueued' );
+	if ( null === $state ) {
+		if ( $enqueued ) {
+			throw new RuntimeException( "Step '$step': the status script should not be enqueued." );
+		}
+		return;
+	}
+
+	$inline = implode( '', (array) wp_scripts()->get_data( Migration_Status::SCRIPT_HANDLE, 'before' ) );
+	if ( ! $enqueued || false === strpos( $inline, '"state":"' . $state . '"' ) ) {
+		throw new RuntimeException( "Step '$step': expected the status script for $state, got: " . $inline );
+	}
+}
+
+/**
+ * Asks the status route as the current user, with or without the REST nonce.
+ *
+ * @param bool $with_nonce Whether to send the nonce.
+ * @return WP_REST_Response
+ */
+function wpcom_migration_e2e_status_route( $with_nonce ) {
+	unset( $_SERVER['HTTP_X_WP_NONCE'], $_REQUEST['_wpnonce'] );
+	if ( $with_nonce ) {
+		$_SERVER['HTTP_X_WP_NONCE'] = wp_create_nonce( 'wp_rest' );
+	}
+
+	return rest_do_request( new WP_REST_Request( 'GET', '/wpcom-migration/v1/migration/status' ) );
 }
 
 /**
@@ -565,7 +976,7 @@ function wpcom_migration_e2e_post_start( $method = 'POST' ) {
 
 	delete_option( 'wpcom_migration_e2e_last_redirect' );
 	delete_option( 'wpcom_migration_e2e_died' );
-	foreach ( array( 'start', 'active_plugins' ) as $endpoint ) {
+	foreach ( array( 'start', 'active_plugins', 'status' ) as $endpoint ) {
 		update_option( 'wpcom_migration_e2e_' . $endpoint . '_requests', 0 );
 		delete_option( 'wpcom_migration_e2e_' . $endpoint . '_last' );
 	}
@@ -653,7 +1064,7 @@ function wpcom_migration_e2e_expect_not_started( $step ) {
 /**
  * Fails unless a mocked endpoint got the expected number of requests.
  *
- * @param string $endpoint destination, start or active_plugins.
+ * @param string $endpoint destination, start, status or active_plugins.
  * @param int    $expected Expected count.
  * @param string $step     Step name, for the message.
  * @throws RuntimeException When the count differs.
