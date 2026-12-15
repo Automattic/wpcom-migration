@@ -115,6 +115,14 @@ class Migration_Status {
 	const LINK_HOSTS = array( 'wordpress.com', 'wpcomstaging.com' );
 
 	/**
+	 * Most steps the progress screen lists. More are more than a list can
+	 * show: the screen then shows steps of its own.
+	 *
+	 * @var int
+	 */
+	const MAX_STEPS = 30;
+
+	/**
 	 * Script handle for migration-status.js.
 	 *
 	 * @var string
@@ -159,20 +167,26 @@ class Migration_Status {
 	}
 
 	/**
-	 * Answers the script: the state, the progress message, whether a start
-	 * from this site is under way, and when to ask again. A state of null
+	 * Answers the script: the state, whether a start from this site is under
+	 * way, what the progress screen shows (see shown(): the message, the
+	 * steps, the current one and the percent), and when to ask again. A state of null
 	 * means unknown, or not shown here.
 	 *
 	 * @return WP_REST_Response
 	 */
 	public static function rest_status() {
-		$status = self::current();
+		$status   = self::current();
+		$shown    = self::shown();
+		$progress = self::progress( $shown );
 
 		return new WP_REST_Response(
 			array(
 				'state'      => null === $status ? null : $status['state'],
-				'message'    => null === $status ? '' : $status['message'],
+				'message'    => null === $shown ? '' : $shown['message'],
 				'started'    => Connection::is_user_connected() && Migration_Start::is_started(),
+				'steps'      => $progress['steps'],
+				'step'       => $progress['step'],
+				'percent'    => $progress['percent'],
 				'poll_after' => self::poll_after( $status ),
 			)
 		);
@@ -180,8 +194,8 @@ class Migration_Status {
 
 	/**
 	 * The current user's status of this site's migration: { state, message,
-	 * error, findings, connection_failed, manage_url, blog_id, preview,
-	 * domain, poll_after }, or null
+	 * progress, error, findings, connection_failed, manage_url, blog_id,
+	 * preview, domain, poll_after }, or null
 	 * when it's unknown or not asked for. It is asked for only while the start
 	 * is switched on and the user is connected.
 	 *
@@ -234,6 +248,93 @@ class Migration_Status {
 	public static function is_cancelled_for( $blog_id ) {
 		$status = self::current();
 		return null !== $status && 'cancelled' === $status['state'] && $blog_id === $status['blog_id'];
+	}
+
+	/**
+	 * The status the progress screen shows: the current user's, when it is
+	 * being prepared or copied, or it is the start under way here set up and
+	 * waiting. Else null: the screen then shows a start's first step, with no
+	 * percent, message or link of its own. A status for another migration,
+	 * such as an older one called off, is never shown as this one's.
+	 *
+	 * The screen and the route both go by it, so they agree on what the
+	 * script shows.
+	 *
+	 * @return array|null
+	 */
+	public static function shown() {
+		$status = self::current();
+		if ( null === $status ) {
+			return null;
+		}
+
+		if ( in_array( $status['state'], self::UNDER_WAY_STATES, true ) ) {
+			return $status;
+		}
+
+		return 'ready' === $status['state'] && Migration_Start::owns( $status ) ? $status : null;
+	}
+
+	/**
+	 * What the progress bar shows for a status: { steps, step, percent }.
+	 * steps are the labels in order and step the current one, counted from 1.
+	 * percent is 0–100, or null when WordPress.com doesn't say; the bar then
+	 * shows the step alone.
+	 *
+	 * WordPress.com's own steps when it gives them; else steps from the
+	 * state: a start not yet set up or set up and waiting, the new site being
+	 * prepared, then the copy.
+	 *
+	 * @param array|null $status A status, as current() gives it, or null when
+	 *                           unknown.
+	 * @return array
+	 */
+	public static function progress( $status ) {
+		// A status kept before progress was kept has none.
+		$progress = null === $status ? null : ( $status['progress'] ?? null );
+		$percent  = null === $progress ? null : $progress['percent'];
+
+		if ( null !== $progress && null !== $progress['steps'] ) {
+			return array(
+				'steps'   => $progress['steps'],
+				'step'    => $progress['step'],
+				'percent' => $percent,
+			);
+		}
+
+		$state = null === $status ? 'none' : $status['state'];
+		$step  = 1;
+		if ( 'creating_site' === $state ) {
+			$step = 2;
+		} elseif ( 'running' === $state ) {
+			$step = 3;
+		}
+
+		return array(
+			'steps'   => array(
+				__( 'Getting started', 'wpcom-migration' ),
+				__( 'Preparing WordPress.com', 'wpcom-migration' ),
+				__( 'Copying your site', 'wpcom-migration' ),
+			),
+			'step'    => $step,
+			'percent' => $percent,
+		);
+	}
+
+	/**
+	 * How the progress bar's text reads, for the screen and the script alike:
+	 * step, with the step's number, the count and its label; percent, with
+	 * the percent and that text.
+	 *
+	 * @return array{step: string, percent: string}
+	 */
+	public static function progress_formats() {
+		return array(
+			/* translators: 1: the current step's number, 2: how many steps there are, 3: the current step, such as "Copying your site". */
+			'step'    => __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ),
+			/* translators: 1: how far along the migration is, as a percent, 2: the current step, such as "Step 2 of 3: Copying your site". */
+			'percent' => __( '%1$d%% · %2$s', 'wpcom-migration' ),
+		);
 	}
 
 	/**
@@ -327,6 +428,7 @@ class Migration_Status {
 					'nonce'     => wp_create_nonce( 'wp_rest' ),
 					'state'     => $state,
 					'started'   => $started,
+					'formats'   => self::progress_formats(),
 					'pollAfter' => self::poll_after( self::current() ),
 				)
 			) . ';',
@@ -418,7 +520,6 @@ class Migration_Status {
 			$expires_at = strtotime( self::text( $answer['preview'], 'expires_at' ) );
 			$preview    = array(
 				'share_url'  => self::link( $answer['preview'], 'share_url' ),
-				'keep_url'   => self::link( $answer['preview'], 'keep_url' ),
 				'expires_at' => false === $expires_at ? null : $expires_at,
 			);
 		}
@@ -438,6 +539,7 @@ class Migration_Status {
 		return array(
 			'state'             => $answer['state'],
 			'message'           => self::text( $answer['progress'] ?? null, 'message' ),
+			'progress'          => self::trim_progress( $answer['progress'] ?? null ),
 			'error'             => self::text( $answer['error'] ?? null, 'message' ),
 			'findings'          => $findings,
 			'connection_failed' => $connection_failed,
@@ -446,6 +548,51 @@ class Migration_Status {
 			'preview'           => $preview,
 			'domain'            => $domain,
 			'poll_after'        => $poll_after,
+		);
+	}
+
+	/**
+	 * Keeps the progress bar's fields: { percent, step, steps }. percent is
+	 * an integer clamped to 0–100, or null. steps are the labels, kept with
+	 * step only when step is one of them and there are at most MAX_STEPS;
+	 * else both are null.
+	 *
+	 * @param mixed $progress The answer's progress.
+	 * @return array|null Null when the answer has none.
+	 */
+	private static function trim_progress( $progress ) {
+		if ( ! is_array( $progress ) ) {
+			return null;
+		}
+
+		$percent = isset( $progress['percent'] ) && is_int( $progress['percent'] )
+			? max( 0, min( 100, $progress['percent'] ) )
+			: null;
+
+		$steps = array();
+		if ( isset( $progress['steps'] ) && is_array( $progress['steps'] ) && count( $progress['steps'] ) <= self::MAX_STEPS ) {
+			foreach ( $progress['steps'] as $step ) {
+				$label = self::text( $step, 'label' );
+				if ( '' === $label ) {
+					// A step without a label can't be shown, nor the ones
+					// counted after it.
+					$steps = array();
+					break;
+				}
+				$steps[] = $label;
+			}
+		}
+
+		$step = isset( $progress['step'] ) && is_int( $progress['step'] ) ? $progress['step'] : 0;
+		if ( array() === $steps || $step < 1 || $step > count( $steps ) ) {
+			$steps = null;
+			$step  = null;
+		}
+
+		return array(
+			'percent' => $percent,
+			'step'    => $step,
+			'steps'   => $steps,
 		);
 	}
 

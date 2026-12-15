@@ -25,15 +25,18 @@ const SOURCE = fs.readFileSync(
  * @param {Function} options.respond   Answers a fetch: returns a Promise.
  * @param {boolean}  options.hidden    Whether the tab starts hidden.
  * @param {boolean}  options.progress  Whether the page has a progress line.
+ * @param {boolean}  options.bar       Whether the page has a progress bar.
  * @return {Object} The fake page, to inspect and drive.
  */
-function load( { config, respond, hidden = false, progress = true } ) {
+function load( { config, respond, hidden = false, progress = true, bar = false } ) {
 	const page = {
 		timers: [],
 		fetches: [],
 		reloads: 0,
 		listeners: {},
 		progress: progress ? { textContent: '', hidden: true } : null,
+		bar: bar ? fakeBar() : null,
+		list: bar ? { children: [], replaceChildren( ...nodes ) { this.children = nodes; } } : null,
 	};
 
 	const sandbox = {
@@ -53,7 +56,24 @@ function load( { config, respond, hidden = false, progress = true } ) {
 		document: {
 			hidden,
 			querySelector( selector ) {
-				return selector === '.wpcom-migration-progress' ? page.progress : null;
+				if ( selector === '.wpcom-migration-progress' ) {
+					return page.progress;
+				}
+				if ( selector === '.wpcom-migration-steps' ) {
+					return page.list;
+				}
+				return selector === '.wpcom-migration-progress-bar' ? page.bar : null;
+			},
+			createElement( tag ) {
+				return {
+					tag,
+					className: '',
+					textContent: '',
+					attributes: {},
+					setAttribute( name, value ) {
+						this.attributes[ name ] = value;
+					},
+				};
 			},
 			addEventListener( type, callback ) {
 				page.listeners[ type ] = callback;
@@ -76,6 +96,30 @@ function load( { config, respond, hidden = false, progress = true } ) {
 	return page;
 }
 
+// A progress bar without a percent, at step 3 of 3.
+function fakeBar() {
+	const classes = new Set( [ 'wpcom-migration-progress-bar', 'is-estimated' ] );
+	const fill = { style: { width: '83%' } };
+	return {
+		fill,
+		attributes: {},
+		classList: {
+			add: ( name ) => classes.add( name ),
+			remove: ( name ) => classes.delete( name ),
+			contains: ( name ) => classes.has( name ),
+		},
+		setAttribute( name, value ) {
+			this.attributes[ name ] = value;
+		},
+		removeAttribute( name ) {
+			delete this.attributes[ name ];
+		},
+		querySelector( selector ) {
+			return selector === '.wpcom-migration-progress-bar__fill' ? fill : null;
+		},
+	};
+}
+
 function settle() {
 	return new Promise( ( resolve ) => setImmediate( resolve ) );
 }
@@ -93,8 +137,11 @@ const CONFIG = {
 	url: 'https://e2e.example/wp-json/wpcom-migration/v1/migration/status',
 	nonce: 'e2e-nonce',
 	state: 'running',
+	formats: { step: 'Step %1$d of %2$d: %3$s', percent: '%1$d%% · %2$s' },
 	pollAfter: 5,
 };
+
+const STEPS = [ 'Creating your site', 'Copying files', 'Finishing up' ];
 
 test( 'does nothing without its config', () => {
 	const page = load( { config: undefined, respond: answer( {} ) } );
@@ -245,4 +292,75 @@ test( 'a hidden tab asks once it is seen again', async () => {
 	await settle();
 	assert.equal( page.fetches.length, 1 );
 	assert.equal( page.reloads, 1 );
+} );
+
+test( 'redraws the steps and the bar in place as the step and percent change', async () => {
+	const page = load( {
+		config: CONFIG,
+		respond: answer( { state: 'running', message: '', steps: STEPS, step: 2, percent: 42, poll_after: 5 } ),
+		bar: true,
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 0 );
+	assert.deepEqual(
+		page.list.children.map( ( item ) => [ item.tag, item.className, item.textContent, item.attributes[ 'aria-current' ] ] ),
+		[
+			[ 'li', 'wpcom-migration-steps__step is-done', 'Creating your site', undefined ],
+			[ 'li', 'wpcom-migration-steps__step is-current', 'Copying files', 'step' ],
+			[ 'li', 'wpcom-migration-steps__step', 'Finishing up', undefined ],
+		]
+	);
+	assert.equal( page.bar.fill.style.width, '42%' );
+	assert.equal( page.bar.classList.contains( 'is-estimated' ), false );
+	assert.equal( page.bar.attributes[ 'aria-valuenow' ], '42' );
+	assert.equal( page.bar.attributes[ 'aria-valuetext' ], '42% · Step 2 of 3: Copying files' );
+	assert.equal( page.timers.length, 1 );
+} );
+
+test( 'without a percent, fills to the middle of the step and pulses', async () => {
+	const page = load( {
+		config: CONFIG,
+		respond: answer( { state: 'running', message: '', steps: STEPS, step: 3, percent: null, poll_after: 5 } ),
+		bar: true,
+	} );
+	page.bar.classList.remove( 'is-estimated' );
+	page.bar.attributes[ 'aria-valuenow' ] = '90';
+	await page.tick();
+	assert.equal( page.bar.fill.style.width, '83%' );
+	assert.equal( page.bar.classList.contains( 'is-estimated' ), true );
+	assert.equal( page.bar.attributes[ 'aria-valuenow' ], undefined );
+	assert.equal( page.bar.attributes[ 'aria-valuetext' ], 'Step 3 of 3: Finishing up' );
+} );
+
+test( 'puts labels in as text, not as placeholders or markup', async () => {
+	const page = load( {
+		config: CONFIG,
+		respond: answer( { state: 'running', message: '', steps: [ '<b>%1$d</b> & %%' ], step: 1, percent: 5, poll_after: 5 } ),
+		bar: true,
+	} );
+	await page.tick();
+	assert.equal( page.list.children[ 0 ].textContent, '<b>%1$d</b> & %%' );
+	assert.equal( page.bar.attributes[ 'aria-valuetext' ], '5% · Step 1 of 1: <b>%1$d</b> & %%' );
+} );
+
+test( 'a step outside the steps changes nothing', async () => {
+	const page = load( {
+		config: CONFIG,
+		respond: answer( { state: 'running', message: '', steps: STEPS, step: 4, percent: 99, poll_after: 5 } ),
+		bar: true,
+	} );
+	await page.tick();
+	assert.equal( page.list.children.length, 0 );
+	assert.equal( page.bar.fill.style.width, '83%' );
+} );
+
+test( 'on a screen without a progress bar, an answer with steps changes nothing', async () => {
+	// The route answers steps in every state; only the progress screen has a bar.
+	const page = load( {
+		config: { ...CONFIG, state: 'ready' },
+		respond: answer( { state: 'ready', message: '', steps: STEPS, step: 1, percent: null, poll_after: 60 } ),
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 0 );
+	assert.equal( page.timers.length, 1 );
 } );
