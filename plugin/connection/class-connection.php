@@ -269,9 +269,6 @@ class Connection {
 		}
 
 		Continue_Url::forget();
-		// A start was made by a connected user; whoever connects next makes
-		// their own.
-		Migration_Start::forget();
 
 		if ( $was_connected && ! self::is_site_connected() ) {
 			self::record_event( 'disconnected', array( 'user_id' => get_current_user_id() ) );

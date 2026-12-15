@@ -13,7 +13,6 @@
 
 use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Connection;
-use Automattic\WPCOM_Migration\Migration_Start;
 use Automattic\WPCOM_Migration\Reprint\Access;
 use Automattic\WPCOM_Migration\Reprint\Exporter;
 use Automattic\WPCOM_Migration\Reprint\Key_Page;
@@ -62,7 +61,6 @@ const WPCOM_MIGRATION_E2E_MS_STEPS = array(
 	'shop-screens-super-admin-no-role',
 	'shop-screens-super-admin',
 	'shop-connect-enlists',
-	'shop-start-enlists',
 	'network-deactivation',
 );
 
@@ -448,39 +446,6 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			if ( ! Network_Sites::has_current() ) {
 				throw new RuntimeException( "Step '$step': connecting should put the shop on the list." );
 			}
-			break;
-
-		case 'shop-start-enlists':
-			// Starting stores the handed-over key through the exporter, which
-			// puts the shop on the list first, so network deactivation finds it.
-			wpcom_migration_e2e_expect_shop( $step );
-			wpcom_migration_e2e_reset_shop();
-			wp_set_current_user( 1 );
-			Jetpack_Options::update_option( 'id', 424243 );
-			Jetpack_Options::update_option( 'blog_token', 'e2eshopkey.e2eshopsecret' );
-			Jetpack_Options::update_option( 'user_tokens', array( 1 => 'e2eshopuser.e2eshopusersecret.1' ) );
-			list( , $public_key ) = \WordPress\Reprint\Server\PublicKeyClient::generate_keypair();
-			$answer               = array(
-				'state'      => 'ready',
-				'site'       => array( 'manage_url' => 'https://my.wordpress.com/sites/shop-preview.wordpress.com' ),
-				'export_key' => array(
-					'type'  => 'public_key',
-					'value' => $public_key,
-				),
-			);
-			update_option( 'wpcom_migration_e2e_start_response', wp_json_encode( $answer ) );
-			update_option( 'wpcom_migration_e2e_run_response', wp_json_encode( array_merge( $answer, array( 'state' => 'creating_site' ) ) ) );
-
-			$status = Migration_Start::start();
-			Jetpack_Options::delete_option( array( 'id', 'blog_token', 'user_tokens' ) );
-			if ( is_wp_error( $status ) ) {
-				throw new RuntimeException( "Step '$step': the start failed: " . $status->get_error_code() );
-			}
-			if ( ! Network_Sites::has_current() || ! Exporter::get_state()['has_credential'] ) {
-				throw new RuntimeException( "Step '$step': the shop should be on the list, with the key stored." );
-			}
-			wpcom_migration_e2e_reset_shop();
-			Migration_Start::forget();
 			break;
 
 		case 'network-deactivation':

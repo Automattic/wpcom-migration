@@ -44,8 +44,7 @@ class Exporter {
 	/**
 	 * Option holding how the public key got here: 'api' when WordPress.com
 	 * installed it through the REST route, 'pasted' when an administrator
-	 * pasted it into wp-admin, 'start' when WordPress.com handed it over as
-	 * the migration was started from the screen.
+	 * pasted it into wp-admin.
 	 *
 	 * @var string
 	 */
@@ -275,9 +274,8 @@ class Exporter {
 		 * secret or the signature.
 		 *
 		 * @param string $event   One of export_served, export_refused,
-		 *                        secret_rotated, secret_installed,
-		 *                        secret_removed, public_key_installed,
-		 *                        public_key_removed,
+		 *                        secret_rotated, secret_removed,
+		 *                        public_key_installed, public_key_removed,
 		 *                        credentials_discarded.
 		 * @param array  $context Details of the event.
 		 */
@@ -393,7 +391,7 @@ class Exporter {
 	 * returns. Saving a key leaves any secret in place.
 	 *
 	 * @param string $public_key The one-line public key.
-	 * @param string $source     'api', 'pasted' or 'start'. See PUBLIC_KEY_SOURCE_OPTION.
+	 * @param string $source     'api' or 'pasted'. See PUBLIC_KEY_SOURCE_OPTION.
 	 * @return bool Whether the key is now stored.
 	 */
 	public static function store_public_key( $public_key, $source = 'pasted' ) {
@@ -433,35 +431,33 @@ class Exporter {
 	/**
 	 * How the stored public key got here.
 	 *
-	 * @return string 'api', 'pasted', 'start', or '' for a key stored before
-	 *                the source was recorded.
+	 * @return string 'api', 'pasted', or '' for a key stored before the
+	 *                source was recorded.
 	 */
 	public static function public_key_source() {
 		$source = get_option( self::PUBLIC_KEY_SOURCE_OPTION, '' );
-		return in_array( $source, array( 'api', 'pasted', 'start' ), true ) ? $source : '';
+		return in_array( $source, array( 'api', 'pasted' ), true ) ? $source : '';
 	}
 
 	/**
-	 * Validates a pasted or handed-over public key, stores it in place of any
-	 * other and records the enrollment.
+	 * Validates a pasted public key, stores it in place of any other and
+	 * records the enrollment.
 	 *
 	 * Does not check Utils::key_auth_required(). Callers do. A key that is
 	 * not usable throws PublicKeyServer's InvalidArgumentException.
 	 *
-	 * @param string $pasted_key The key text: sanitized pasted text, or the key
-	 *                           WordPress.com handed over.
-	 * @param string $source     'pasted' or 'start'. See PUBLIC_KEY_SOURCE_OPTION.
+	 * @param string $pasted_key The sanitized pasted key text.
 	 * @return bool True when the key was stored, false when it was already enrolled.
 	 * @throws Credential_Storage_Exception When the key could not be stored.
 	 */
-	public static function enroll_public_key( $pasted_key, $source = 'pasted' ): bool {
+	public static function enroll_public_key( $pasted_key ): bool {
 		$public_key = PublicKeyServer::assert_valid_public_key( $pasted_key );
 
 		if ( self::stored_public_key() === $public_key ) {
 			return false;
 		}
 
-		if ( ! self::store_public_key( $public_key, $source ) ) {
+		if ( ! self::store_public_key( $public_key, 'pasted' ) ) {
 			throw new Credential_Storage_Exception( 'The public key could not be stored.' );
 		}
 
@@ -470,7 +466,6 @@ class Exporter {
 			array(
 				'user_id' => get_current_user_id(),
 				'key_id'  => Utils::public_key_fingerprint( $public_key ),
-				'source'  => $source,
 			)
 		);
 
