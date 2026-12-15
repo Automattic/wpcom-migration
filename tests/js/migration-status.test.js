@@ -25,15 +25,17 @@ const SOURCE = fs.readFileSync(
  * @param {Function} options.respond   Answers a fetch: returns a Promise.
  * @param {boolean}  options.hidden    Whether the tab starts hidden.
  * @param {boolean}  options.progress  Whether the page has a progress line.
+ * @param {boolean}  options.bar       Whether the page has a progress bar.
  * @return {Object} The fake page, to inspect and drive.
  */
-function load( { config, respond, hidden = false, progress = true } ) {
+function load( { config, respond, hidden = false, progress = true, bar = false } ) {
 	const page = {
 		timers: [],
 		fetches: [],
 		reloads: 0,
 		listeners: {},
 		progress: progress ? { textContent: '', hidden: true } : null,
+		bar: bar ? fakeBar() : null,
 	};
 
 	const sandbox = {
@@ -53,7 +55,10 @@ function load( { config, respond, hidden = false, progress = true } ) {
 		document: {
 			hidden,
 			querySelector( selector ) {
-				return selector === '.wpcom-migration-progress' ? page.progress : null;
+				if ( selector === '.wpcom-migration-progress' ) {
+					return page.progress;
+				}
+				return selector === '.wpcom-migration-progress-bar' ? page.bar : null;
 			},
 			addEventListener( type, callback ) {
 				page.listeners[ type ] = callback;
@@ -74,6 +79,27 @@ function load( { config, respond, hidden = false, progress = true } ) {
 	};
 
 	return page;
+}
+
+// A progress bar without a percent, at step 3 of 3.
+function fakeBar() {
+	const classes = new Set( [ 'wpcom-migration-progress-bar', 'is-estimated' ] );
+	const fill = { style: { width: '83%' } };
+	return {
+		fill,
+		attributes: {},
+		dataset: { stepText: 'Step 3 of 3: Copying your site' },
+		classList: {
+			remove: ( name ) => classes.delete( name ),
+			contains: ( name ) => classes.has( name ),
+		},
+		setAttribute( name, value ) {
+			this.attributes[ name ] = value;
+		},
+		querySelector( selector ) {
+			return selector === '.wpcom-migration-progress-bar__fill' ? fill : null;
+		},
+	};
 }
 
 function settle() {
@@ -245,4 +271,44 @@ test( 'a hidden tab asks once it is seen again', async () => {
 	await settle();
 	assert.equal( page.fetches.length, 1 );
 	assert.equal( page.reloads, 1 );
+} );
+
+test( 'reloads once the progress step changes', async () => {
+	const page = load( {
+		config: { ...CONFIG, step: 2 },
+		respond: answer( { state: 'running', message: '', step: 3, poll_after: 5 } ),
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 1 );
+
+	const same = load( {
+		config: { ...CONFIG, step: 3 },
+		respond: answer( { state: 'running', message: '', step: 3, poll_after: 5 } ),
+	} );
+	await same.tick();
+	assert.equal( same.reloads, 0 );
+} );
+
+test( 'fills the bar to the percent, and tells screen readers', async () => {
+	const page = load( {
+		config: { ...CONFIG, step: 3 },
+		respond: answer( { state: 'running', message: '', step: 3, percent: 42, poll_after: 5 } ),
+		bar: true,
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 0 );
+	assert.equal( page.bar.fill.style.width, '42%' );
+	assert.equal( page.bar.classList.contains( 'is-estimated' ), false );
+	assert.equal( page.bar.attributes[ 'aria-valuenow' ], '42' );
+	assert.equal( page.bar.attributes[ 'aria-valuetext' ], '42% · Step 3 of 3: Copying your site' );
+
+	// Without a percent, the bar stays as it was.
+	const estimated = load( {
+		config: { ...CONFIG, step: 3 },
+		respond: answer( { state: 'running', message: '', step: 3, percent: null, poll_after: 5 } ),
+		bar: true,
+	} );
+	await estimated.tick();
+	assert.equal( estimated.bar.fill.style.width, '83%' );
+	assert.equal( estimated.bar.classList.contains( 'is-estimated' ), true );
 } );
