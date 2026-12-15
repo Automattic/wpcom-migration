@@ -9,6 +9,7 @@
 use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Connection;
 use Automattic\WPCOM_Migration\Continue_Url;
+use Automattic\WPCOM_Migration\Migration_Start;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -49,6 +50,7 @@ if ( is_admin() ) {
 	if ( null !== $wpcom_migration_settings_page ) {
 		$wpcom_migration_settings_page->set_connection_section( new Connect_Page( $wpcom_migration_plugin_file ) );
 	}
+	new Migration_Start();
 }
 
 unset( $wpcom_migration_plugin_file, $wpcom_migration_connection_autoloader, $wpcom_migration_settings_page );

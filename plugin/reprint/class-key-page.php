@@ -295,6 +295,7 @@ class Key_Page {
 		$sentences = array(
 			'api'    => __( 'This key was installed for you after connecting to WordPress.com.', 'wpcom-migration' ),
 			'pasted' => __( 'This key was installed by pasting it into wp-admin.', 'wpcom-migration' ),
+			'start'  => __( 'This key was installed for you when you started the migration from this site.', 'wpcom-migration' ),
 		);
 
 		$source = Exporter::public_key_source();
