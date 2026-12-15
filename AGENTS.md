@@ -8,7 +8,7 @@ Code in `plugin/reprint/`, `plugin/connection/`, `bin/` and `tests/` runs on PHP
 
 ## Testing
 
-`composer test:e2e` boots the built plugin in `build/wpcom-migration`, not the source, so run `bin/build.sh` after each change and before the tests. `E2E_SCENARIOS="connection" tests/e2e/run.sh build/wpcom-migration` runs a single scenario. `tests/e2e/run.sh` lists their names.
+`composer test:e2e` boots the built plugin in `build/wpcom-migration`, not the source, so run `bin/build.sh` after each change and before the tests. `E2E_SCENARIOS="connection" tests/e2e/run.sh build/wpcom-migration` runs a single scenario. `tests/e2e/run.sh` lists their names. `composer test:js` runs the screen scripts' tests with Node.
 
 ## Don't write the plugin's version number in code or comments
 

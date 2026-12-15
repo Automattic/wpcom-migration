@@ -6,9 +6,11 @@
  *
  * Each endpoint has an option prefix: wpcom_migration_e2e_destination for
  * migration-plugin/destination, wpcom_migration_e2e_start for
- * migration-plugin/start, and wpcom_migration_e2e_active_plugins for
+ * migration-plugin/start, wpcom_migration_e2e_status for
+ * migration-plugin/status, and wpcom_migration_e2e_active_plugins for
  * sites/<id>/jetpack-active-connected-plugins. The destination answer is
- * unmatched with a 200, and the others are an empty object with a 200,
+ * unmatched with a 200, the status answer is no migration with a 200, and the
+ * others are an empty object with a 200,
  * unless a step sets <prefix>_response (a raw body, or "fail" for a transport
  * error) or <prefix>_status. Every request bumps <prefix>_requests and is
  * recorded, with its body, in <prefix>_last.
@@ -77,6 +79,10 @@ add_filter(
 	function ( $response, $args, $url ) {
 		if ( 0 === strpos( $url, 'https://public-api.wordpress.com/wpcom/v2/migration-plugin/start' ) ) {
 			return wpcom_migration_e2e_mock_response( 'wpcom_migration_e2e_start', '{}', $url, $args );
+		}
+
+		if ( 0 === strpos( $url, 'https://public-api.wordpress.com/wpcom/v2/migration-plugin/status' ) ) {
+			return wpcom_migration_e2e_mock_response( 'wpcom_migration_e2e_status', '{"state":"none","poll_after":null}', $url, $args );
 		}
 
 		// What the connection package sends, without Sync, when the plugins

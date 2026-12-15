@@ -12,6 +12,7 @@ use Automattic\Jetpack\Connection\Client;
 use Automattic\Jetpack\Connection\Plugin_Storage;
 use Automattic\WPCOM_Migration\Reprint\Access;
 use Automattic\WPCOM_Migration\Reprint\Key_Page;
+use Automattic\WPCOM_Migration\Reprint\Settings_Page;
 use WordPress\Reprint\Server\Utils;
 use WP_Error;
 
@@ -54,9 +55,10 @@ class Migration_Start {
 	const CODE_QUERY_ARG = 'wpcom_migration_start_code';
 
 	/**
-	 * Option holding { user_id, started_at } once a start from this site
-	 * succeeded, until WordPress.com has installed the export key or
-	 * STARTED_TTL has passed. While it holds, nobody may start again: not a
+	 * Option holding { user_id, started_at, blog_id } once a start from this
+	 * site succeeded, until WordPress.com has installed the export key or
+	 * STARTED_TTL has passed. blog_id names the new site WordPress.com
+	 * answered with, or is null when it named none. While it holds, nobody may start again: not a
 	 * second press before WordPress.com names the new site, and not another
 	 * administrator, whose own start would replace the key.
 	 *
@@ -105,8 +107,11 @@ class Migration_Start {
 	/**
 	 * Whether the current user may start the migration here: the start is on,
 	 * the host verifies keys and certificates, they are connected, no start
-	 * from this site is under way, no migration key is stored, and
-	 * WordPress.com answered that no site of theirs is waiting.
+	 * from this site is under way, no migration key is stored, WordPress.com
+	 * answered that no site of theirs is waiting, and it answered that no
+	 * migration of this site is under way, waiting for them or completed. No
+	 * answer is not that answer: a completed migration started again would
+	 * make a second site.
 	 *
 	 * A stored key belongs to a site set up on WordPress.com, pasted here or
 	 * installed by WordPress.com, and so does a site WordPress.com names; the
@@ -124,14 +129,20 @@ class Migration_Start {
 			&& Connection::is_user_connected()
 			&& ! self::is_started()
 			&& '' === Key_Page::stored_key()
-			&& Continue_Url::is_unmatched();
+			&& Continue_Url::is_unmatched()
+			&& Migration_Status::reports_none();
 	}
 
 	/**
 	 * Whether a start from this site, by anyone, is under way: it succeeded,
-	 * and WordPress.com has neither installed the key since nor taken longer
-	 * than STARTED_TTL. Once the key is in place, the screen is the one for a
-	 * site whose key WordPress.com installed.
+	 * and WordPress.com has neither installed the key since, nor reported to
+	 * the user who started it that the migration it began was called off, nor
+	 * taken longer than STARTED_TTL. Once the key is in place, the screen is
+	 * the one for a site whose key WordPress.com installed.
+	 *
+	 * A call-off counts only for the user who started, and only for the site
+	 * the start named: the status is each user's own, and may name an older
+	 * migration.
 	 *
 	 * @return bool
 	 */
@@ -141,12 +152,26 @@ class Migration_Start {
 			return false;
 		}
 
-		if ( '' !== Key_Page::stored_key() || time() - (int) $started['started_at'] > self::STARTED_TTL ) {
+		$called_off = isset( $started['user_id'], $started['blog_id'] ) && get_current_user_id() === (int) $started['user_id']
+			&& Migration_Status::is_cancelled_for( (int) $started['blog_id'] );
+
+		if ( '' !== Key_Page::stored_key() || time() - (int) $started['started_at'] > self::STARTED_TTL || $called_off ) {
 			self::forget();
 			return false;
 		}
 
 		return true;
+	}
+
+	/**
+	 * The site on WordPress.com the start under way named, or null when it
+	 * named none or no start is under way.
+	 *
+	 * @return int|null
+	 */
+	public static function started_blog_id() {
+		$started = get_option( self::STARTED_OPTION );
+		return self::is_started() && isset( $started['blog_id'] ) ? (int) $started['blog_id'] : null;
 	}
 
 	/**
@@ -171,9 +196,10 @@ class Migration_Start {
 			self::redirect_with_notice( 'not_connected' );
 		}
 
-		// Ask WordPress.com afresh: the screen's answer may be a minute old,
+		// Ask WordPress.com afresh: the screen's answers may be a minute old,
 		// and the user may have set up a site there since.
 		Continue_Url::forget();
+		Migration_Status::forget();
 
 		// A post from a page loaded before the answer changed, or not from
 		// the page at all, gets the screen as it is now, and says why.
@@ -183,8 +209,10 @@ class Migration_Start {
 
 		$started = self::start();
 
-		// WordPress.com now names the new site, or still the one it had.
+		// WordPress.com now names the new site, or still the one it had, and
+		// reports its migration.
 		Continue_Url::forget();
+		Migration_Status::forget();
 
 		if ( is_wp_error( $started ) ) {
 			self::redirect_with_notice( self::is_retryable( $started ) ? 'failed' : 'refused', $started->get_error_code() );
@@ -195,6 +223,7 @@ class Migration_Start {
 			array(
 				'user_id'    => get_current_user_id(),
 				'started_at' => time(),
+				'blog_id'    => $started['blog_id'],
 			),
 			false
 		);
@@ -206,7 +235,9 @@ class Migration_Start {
 	 * Asks WordPress.com to create the preview site and start the migration.
 	 * Asking again while a migration is under way answers with that one.
 	 *
-	 * @return true|WP_Error True once WordPress.com has started it, or why not.
+	 * @return array|WP_Error { blog_id } once WordPress.com has started it,
+	 *                        naming the new site, or null when it named none;
+	 *                        or why not.
 	 */
 	public static function start() {
 		$body = array(
@@ -259,7 +290,9 @@ class Migration_Start {
 			return new WP_Error( 'unexpected_response', '' );
 		}
 
-		return true;
+		return array(
+			'blog_id' => isset( $answer['site']['blog_id'] ) && is_int( $answer['site']['blog_id'] ) && $answer['site']['blog_id'] > 0 ? $answer['site']['blog_id'] : null,
+		);
 	}
 
 	/**
@@ -274,8 +307,9 @@ class Migration_Start {
 
 	/**
 	 * Whether trying again may help: WordPress.com couldn't be reached or
-	 * failed, answered in a way it shouldn't, didn't know the plugin yet, or
-	 * asked to be asked later. Any other refusal stands.
+	 * failed, answered in a way it shouldn't, didn't know the plugin yet, was
+	 * creating another preview site for the user, or asked to be asked later.
+	 * Any other refusal stands.
 	 *
 	 * @param WP_Error $error Why the start failed.
 	 * @return bool
@@ -284,7 +318,8 @@ class Migration_Start {
 		$data   = $error->get_error_data();
 		$status = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
 
-		return 0 === $status || $status >= 500 || 429 === $status || 'source_not_ready' === $error->get_error_code();
+		return 0 === $status || $status >= 500 || 429 === $status
+			|| in_array( $error->get_error_code(), array( 'source_not_ready', 'preview_site_busy' ), true );
 	}
 
 	/**
@@ -316,8 +351,9 @@ class Migration_Start {
 	}
 
 	/**
-	 * Renders the notice for the last start, if any. A failure shows its
-	 * error code, never WordPress.com's message.
+	 * Renders the notice for the last start, if any. A failure WordPress.com
+	 * explains with a known error code gets a message of its own; any other
+	 * shows its error code. Never WordPress.com's message.
 	 */
 	public static function render_result_notice() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Fixed values select a read-only notice.
@@ -325,7 +361,12 @@ class Migration_Start {
 		$code   = sanitize_key( wp_unslash( $_GET[ self::CODE_QUERY_ARG ] ?? '' ) );
 		// phpcs:enable
 
-		if ( 'started' === $result ) {
+		$explained = in_array( $result, array( 'failed', 'refused' ), true ) ? self::explain_refusal( $code ) : '';
+
+		if ( '' !== $explained ) {
+			$message = $explained;
+			$type    = 'error';
+		} elseif ( 'started' === $result ) {
 			$message = esc_html__( 'Your migration has started. We\'ll email you when your site is ready to preview.', 'wpcom-migration' );
 			$type    = 'success';
 		} elseif ( 'not_connected' === $result ) {
@@ -355,6 +396,45 @@ class Migration_Start {
 		}
 
 		echo '<div class="notice notice-' . esc_attr( $type ) . ' inline is-dismissible"><p>' . wp_kses_post( $message ) . '</p></div>';
+	}
+
+	/**
+	 * The message for a refusal WordPress.com explains with its error code,
+	 * or '' for any other.
+	 *
+	 * @param string $code The error code.
+	 * @return string Escaped HTML.
+	 */
+	private static function explain_refusal( $code ) {
+		if ( 'preview_site_limit_reached' === $code ) {
+			return '<strong>' . esc_html__( 'WordPress.com can\'t create another preview site for your account.', 'wpcom-migration' ) . '</strong> '
+				. sprintf(
+					/* translators: %s: a link reading "WordPress.com". */
+					esc_html__( 'Confirm your email address, or keep or delete one of your preview sites on %s, then try again.', 'wpcom-migration' ),
+					Settings_Page::wordpress_com_link()
+				);
+		}
+
+		if ( 'preview_site_busy' === $code ) {
+			return '<strong>' . esc_html__( 'Another preview site is being created for your account.', 'wpcom-migration' ) . '</strong> '
+				. esc_html__( 'Wait a moment, then try again.', 'wpcom-migration' );
+		}
+
+		if ( 'preview_site_rate_limited' === $code ) {
+			return '<strong>' . esc_html__( 'Too many preview sites were created recently.', 'wpcom-migration' ) . '</strong> '
+				. esc_html__( 'Wait a while, then try again.', 'wpcom-migration' );
+		}
+
+		if ( 'preview_site_blocked' === $code ) {
+			return '<strong>' . esc_html__( 'WordPress.com can\'t create a preview site for this account.', 'wpcom-migration' ) . '</strong> '
+				. sprintf(
+					/* translators: %s: error code. */
+					esc_html__( 'Contact WordPress.com support with this code: %s.', 'wpcom-migration' ),
+					'<code>' . esc_html( $code ) . '</code>'
+				);
+		}
+
+		return '';
 	}
 
 	/**

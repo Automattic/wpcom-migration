@@ -249,16 +249,19 @@ class Connection {
 	}
 
 	/**
-	 * Disconnects the current site and forgets its stored destinations.
+	 * Disconnects the current site and forgets its stored destinations and
+	 * statuses.
 	 */
 	public static function leave_site() {
 		self::disconnect();
 		Continue_Url::forget_all();
+		Migration_Status::forget_all();
 	}
 
 	/**
 	 * Disconnects the site from WordPress.com unless another plugin, such as
-	 * Jetpack, uses the connection, and forgets the stored destination URL.
+	 * Jetpack, uses the connection, and forgets the stored destination URL
+	 * and status.
 	 * The migration key stays: only deactivating the plugin discards it.
 	 */
 	public static function disconnect() {
@@ -269,6 +272,7 @@ class Connection {
 		}
 
 		Continue_Url::forget();
+		Migration_Status::forget();
 
 		if ( $was_connected && ! self::is_site_connected() ) {
 			self::record_event( 'disconnected', array( 'user_id' => get_current_user_id() ) );

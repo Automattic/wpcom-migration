@@ -1,0 +1,248 @@
+/**
+ * Runs plugin/connection/migration-status.js against a fake window, with
+ * timers, fetch and reload recorded instead of run.
+ *
+ * Usage: composer test:js, or node --test tests/js/*.test.js
+ */
+'use strict';
+
+const assert = require( 'node:assert/strict' );
+const fs = require( 'node:fs' );
+const path = require( 'node:path' );
+const test = require( 'node:test' );
+const vm = require( 'node:vm' );
+
+const SOURCE = fs.readFileSync(
+	path.join( __dirname, '../../plugin/connection/migration-status.js' ),
+	'utf8'
+);
+
+/**
+ * Loads the script in a fresh fake window.
+ *
+ * @param {Object}   options           What the page holds.
+ * @param {Object}   options.config    window.wpcomMigrationStatus, or null.
+ * @param {Function} options.respond   Answers a fetch: returns a Promise.
+ * @param {boolean}  options.hidden    Whether the tab starts hidden.
+ * @param {boolean}  options.progress  Whether the page has a progress line.
+ * @return {Object} The fake page, to inspect and drive.
+ */
+function load( { config, respond, hidden = false, progress = true } ) {
+	const page = {
+		timers: [],
+		fetches: [],
+		reloads: 0,
+		listeners: {},
+		progress: progress ? { textContent: '', hidden: true } : null,
+	};
+
+	const sandbox = {
+		wpcomMigrationStatus: config,
+		fetch( url, init ) {
+			page.fetches.push( { url, init } );
+			return respond( page.fetches.length );
+		},
+		setTimeout( callback, delay ) {
+			page.timers.push( { callback, delay } );
+		},
+		location: {
+			reload() {
+				page.reloads++;
+			},
+		},
+		document: {
+			hidden,
+			querySelector( selector ) {
+				return selector === '.wpcom-migration-progress' ? page.progress : null;
+			},
+			addEventListener( type, callback ) {
+				page.listeners[ type ] = callback;
+			},
+		},
+	};
+	sandbox.window = sandbox;
+	page.document = sandbox.document;
+
+	vm.runInNewContext( SOURCE, sandbox );
+
+	// Runs the next timer, and lets the fetch's promises settle.
+	page.tick = async () => {
+		const timer = page.timers.shift();
+		assert.ok( timer, 'expected a timer' );
+		timer.callback();
+		await settle();
+	};
+
+	return page;
+}
+
+function settle() {
+	return new Promise( ( resolve ) => setImmediate( resolve ) );
+}
+
+function answer( body, status = 200 ) {
+	return () =>
+		Promise.resolve( {
+			status,
+			ok: status >= 200 && status < 300,
+			json: () => Promise.resolve( body ),
+		} );
+}
+
+const CONFIG = {
+	url: 'https://e2e.example/wp-json/wpcom-migration/v1/migration/status',
+	nonce: 'e2e-nonce',
+	state: 'running',
+	pollAfter: 5,
+};
+
+test( 'does nothing without its config', () => {
+	const page = load( { config: undefined, respond: answer( {} ) } );
+	assert.equal( page.timers.length, 0 );
+} );
+
+test( 'waits pollAfter, at least five seconds, before asking', () => {
+	const page = load( { config: { ...CONFIG, pollAfter: 1 }, respond: answer( {} ) } );
+	assert.equal( page.timers.length, 1 );
+	assert.equal( page.timers[ 0 ].delay, 5000 );
+	assert.equal( page.fetches.length, 0 );
+
+	const slower = load( { config: { ...CONFIG, pollAfter: 30 }, respond: answer( {} ) } );
+	assert.equal( slower.timers[ 0 ].delay, 30000 );
+} );
+
+test( 'asks the route with the REST nonce and the cookie', async () => {
+	const page = load( {
+		config: CONFIG,
+		respond: answer( { state: 'running', message: '', poll_after: 5 } ),
+	} );
+	await page.tick();
+	assert.equal( page.fetches[ 0 ].url, CONFIG.url );
+	assert.equal( page.fetches[ 0 ].init.credentials, 'same-origin' );
+	assert.equal( page.fetches[ 0 ].init.headers[ 'X-WP-Nonce' ], 'e2e-nonce' );
+} );
+
+test( 'updates the progress line in place while the state holds', async () => {
+	const page = load( {
+		config: CONFIG,
+		respond: answer( { state: 'running', message: '<b>Copying</b> media', poll_after: 12 } ),
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 0 );
+	assert.equal( page.progress.textContent, '<b>Copying</b> media' );
+	assert.equal( page.progress.hidden, false );
+	assert.equal( page.timers[ 0 ].delay, 12000 );
+
+	const emptied = load( {
+		config: CONFIG,
+		respond: answer( { state: 'running', message: '', poll_after: 5 } ),
+	} );
+	emptied.progress.hidden = false;
+	await emptied.tick();
+	assert.equal( emptied.progress.hidden, true );
+} );
+
+test( 'copes with a page without a progress line', async () => {
+	const page = load( {
+		config: { ...CONFIG, state: 'none' },
+		respond: answer( { state: 'none', message: '', poll_after: 60 } ),
+		progress: false,
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 0 );
+	assert.equal( page.timers.length, 1 );
+} );
+
+test( 'reloads once the state changes', async () => {
+	const page = load( {
+		config: CONFIG,
+		respond: answer( { state: 'completed', message: '', poll_after: 60 } ),
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 1 );
+	assert.equal( page.timers.length, 0 );
+} );
+
+test( 'an unknown state changes nothing and asks again when the answer says', async () => {
+	const page = load( {
+		config: CONFIG,
+		respond: answer( { state: null, message: '', poll_after: 120 } ),
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 0 );
+	assert.equal( page.timers.length, 1 );
+	assert.equal( page.timers[ 0 ].delay, 120000 );
+
+	const silent = load( { config: CONFIG, respond: answer( { state: null } ) } );
+	await silent.tick();
+	assert.equal( silent.timers[ 0 ].delay, 5000 );
+} );
+
+test( 'on the started screen, reloads once the start is no longer under way', async () => {
+	const started = { ...CONFIG, state: 'none', started: true };
+
+	const holding = load( {
+		config: started,
+		respond: answer( { state: 'none', message: '', started: true, poll_after: 60 } ),
+	} );
+	await holding.tick();
+	assert.equal( holding.reloads, 0 );
+	assert.equal( holding.timers.length, 1 );
+
+	// Even while the state is unknown.
+	const ended = load( {
+		config: started,
+		respond: answer( { state: null, message: '', started: false, poll_after: 120 } ),
+	} );
+	await ended.tick();
+	assert.equal( ended.reloads, 1 );
+	assert.equal( ended.timers.length, 0 );
+} );
+
+test( 'elsewhere, ignores whether a start is under way', async () => {
+	const page = load( {
+		config: { ...CONFIG, started: null },
+		respond: answer( { state: 'running', message: '', started: true, poll_after: 5 } ),
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 0 );
+	assert.equal( page.timers.length, 1 );
+} );
+
+test( 'a failed ask asks again later', async () => {
+	const failing = load( { config: CONFIG, respond: () => Promise.reject( new Error( 'offline' ) ) } );
+	await failing.tick();
+	assert.equal( failing.reloads, 0 );
+	assert.equal( failing.timers.length, 1 );
+
+	const erroring = load( { config: CONFIG, respond: answer( null, 500 ) } );
+	await erroring.tick();
+	assert.equal( erroring.reloads, 0 );
+	assert.equal( erroring.timers.length, 1 );
+} );
+
+test( 'a refusal, or a missing route, stops it', async () => {
+	for ( const status of [ 401, 403, 404 ] ) {
+		const page = load( { config: CONFIG, respond: answer( { code: 'rest_forbidden' }, status ) } );
+		await page.tick();
+		assert.equal( page.reloads, 0 );
+		assert.equal( page.timers.length, 0, `after a ${ status }` );
+	}
+} );
+
+test( 'a hidden tab asks once it is seen again', async () => {
+	const page = load( {
+		config: CONFIG,
+		respond: answer( { state: 'completed', message: '', poll_after: 60 } ),
+		hidden: true,
+	} );
+	await page.tick();
+	assert.equal( page.fetches.length, 0 );
+	assert.equal( typeof page.listeners.visibilitychange, 'function' );
+
+	page.document.hidden = false;
+	page.listeners.visibilitychange();
+	await settle();
+	assert.equal( page.fetches.length, 1 );
+	assert.equal( page.reloads, 1 );
+} );
