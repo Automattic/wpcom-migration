@@ -1,37 +1,35 @@
 <?php
 
-if ( ! defined( 'ABSPATH' ) ) {
-	exit;
-}
-if ( ! class_exists( 'WPCOMCallbackResponse' ) ) :
+if (!defined('ABSPATH')) exit;
+if (!class_exists('WPCOMCallbackResponse')) :
 
 	class WPCOMCallbackResponse extends WPCOMCallbackBase {
 		public $status;
 		public $bvb64cksize;
 
-		public function __construct( $bvb64cksize ) {
-			$this->status      = array( 'blogvault' => 'response' );
+		public function __construct($bvb64cksize) {
+			$this->status = array("blogvault" => "response");
 			$this->bvb64cksize = $bvb64cksize;
 		}
 
-		public function addStatus( $key, $value ) {
-			$this->status[ $key ] = $value;
+		public function addStatus($key, $value) {
+			$this->status[$key] = $value;
 		}
 
-		public function addArrayToStatus( $key, $value ) {
-			if ( ! isset( $this->status[ $key ] ) ) {
-				$this->status[ $key ] = array();
+		public function addArrayToStatus($key, $value) {
+			if (!isset($this->status[$key])) {
+				$this->status[$key] = array();
 			}
-			$this->status[ $key ][] = $value;
+			$this->status[$key][] = $value;
 		}
 
-		public function terminate( $resp = array() ) {
-			$resp              = array_merge( $this->status, $resp );
-			$resp['signature'] = 'Blogvault API';
-			$response          = 'bvbvbvbvbv' . serialize( $resp ) . 'bvbvbvbvbv';
-			$response          = 'bvb64bvb64' . $this->base64Encode( $response, $this->bvb64cksize ) . 'bvb64bvb64';
+		public function terminate($resp = array()) {
+			$resp = array_merge($this->status, $resp);
+			$resp["signature"] = "Blogvault API";
+			$response = "bvbvbvbvbv".serialize($resp)."bvbvbvbvbv";
+			$response = "bvb64bvb64".$this->base64Encode($response, $this->bvb64cksize)."bvb64bvb64";
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Safe for API response
-			die( $response );
+			die($response);
 
 			exit;
 		}
