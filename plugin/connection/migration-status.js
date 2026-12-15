@@ -3,8 +3,9 @@
  * is open. Updates the progress line as it changes, and reloads the screen
  * once the state differs from the one it shows, or, on the screen that says a
  * start is under way, once it no longer is. An unknown state, or a failed
- * ask, changes nothing: it asks again when the answer says, or later. A refusal, as once the nonce has
- * expired, stops it: asking again would be refused too.
+ * ask, changes nothing: it asks again when the answer says, or later. A
+ * refusal, as once the nonce has expired, or a missing route, as once the
+ * start is switched off, stops it: asking again would get the same.
  */
 ( function () {
 	'use strict';
@@ -33,7 +34,7 @@
 				headers: { 'X-WP-Nonce': config.nonce },
 			} )
 			.then( function ( response ) {
-				if ( response.status === 401 || response.status === 403 ) {
+				if ( [ 401, 403, 404 ].indexOf( response.status ) !== -1 ) {
 					return false;
 				}
 				return response.ok ? response.json() : null;

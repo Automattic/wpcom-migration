@@ -257,8 +257,13 @@ class Settings_Page {
 		$user_connected = null !== $section && \Automattic\WPCOM_Migration\Connection::is_user_connected();
 		$has_key        = '' !== Key_Page::stored_key();
 
-		if ( $user_connected && \Automattic\WPCOM_Migration\Migration_Status::reports_migration() ) {
-			$this->render_status( \Automattic\WPCOM_Migration\Migration_Status::current(), $has_key );
+		// A start from here is set up on WordPress.com before it runs: until
+		// it runs, the screen still says it started, not to start it there.
+		$reported      = $user_connected && \Automattic\WPCOM_Migration\Migration_Status::reports_migration() ? \Automattic\WPCOM_Migration\Migration_Status::current() : null;
+		$started_ready = null !== $reported && 'ready' === $reported['state'] && self::is_own_start( $reported );
+
+		if ( null !== $reported && ! $started_ready ) {
+			$this->render_status( $reported, $has_key );
 			$section->render_account();
 			return;
 		}
@@ -268,10 +273,11 @@ class Settings_Page {
 		$unmatched   = ! $started && ! $starts_here && $user_connected && ! $has_key && \Automattic\WPCOM_Migration\Continue_Url::is_unmatched();
 
 		if ( $started ) {
-			// Until WordPress.com reports the migration, the script asks again.
-			// It knows the state this screen stands for, none or a call-off of
-			// another migration, so only a change reloads it, or the start
-			// ending: the key installed, the start lapsed or called off.
+			// Until WordPress.com reports the migration running, the script
+			// asks again. It knows the state this screen stands for: none, a
+			// call-off of another migration, or this one set up and not yet
+			// running. So only a change reloads it, or the start ending: the
+			// key installed, the start lapsed or called off.
 			$status = \Automattic\WPCOM_Migration\Migration_Status::current();
 			\Automattic\WPCOM_Migration\Migration_Status::enqueue_script( null === $status ? 'none' : $status['state'], true );
 			self::render_sentence( __( 'Your migration has started. Follow it on WordPress.com. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
@@ -368,7 +374,7 @@ class Settings_Page {
 		$preview   = $status['preview'];
 		$domain    = $status['domain'];
 		$buttons   = array();
-		$needs_key = false;
+		$offer_key = false;
 
 		if ( 'ready' === $state ) {
 			// Set up, and waiting to start: on WordPress.com for a site set up
@@ -377,6 +383,9 @@ class Settings_Page {
 			self::render_sentence( __( 'Your site is ready to migrate. Head over to WordPress.com to start and manage the migration. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
 			self::render_sentence( __( 'Keep this plugin active until the migration is done. We\'ll email you when it\'s finished.', 'wpcom-migration' ) );
 			$buttons[] = array( $continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) );
+			// Until it runs, the key is how to go on if WordPress.com can't
+			// install it, as on the screen before it reported anything.
+			$offer_key = true;
 		} elseif ( in_array( $state, \Automattic\WPCOM_Migration\Migration_Status::UNDER_WAY_STATES, true ) ) {
 			\Automattic\WPCOM_Migration\Migration_Status::enqueue_script( $state );
 			self::render_sentence( __( 'Your migration is under way. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
@@ -395,12 +404,14 @@ class Settings_Page {
 			if ( array() !== $status['findings'] ) {
 				echo '<ul class="wpcom-migration-findings">';
 				foreach ( $status['findings'] as $finding ) {
-					echo '<li>' . esc_html( $finding['label'] ) . '</li>';
+					echo '<li>' . esc_html( $finding ) . '</li>';
 				}
 				echo '</ul>';
 			}
-			$needs_key = \Automattic\WPCOM_Migration\Migration_Status::needs_key( $status );
-			if ( $needs_key ) {
+			$offer_key = $status['connection_failed'];
+			if ( $offer_key && $has_key ) {
+				self::render_sentence( __( 'WordPress.com couldn\'t connect to this site to copy it. Copy the current migration key from WordPress.com and replace the one stored here, then continue on WordPress.com.', 'wpcom-migration' ) );
+			} elseif ( $offer_key ) {
 				self::render_sentence( __( 'WordPress.com couldn\'t connect to this site to copy it. Copy over the migration key instead, then continue on WordPress.com.', 'wpcom-migration' ) );
 			}
 			$buttons[] = array( $continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) );
@@ -447,12 +458,28 @@ class Settings_Page {
 		foreach ( $buttons as $index => $button ) {
 			\Automattic\WPCOM_Migration\Connect_Page::render_wpcom_button( $button[0], $button[1], 0 !== $index );
 		}
-		if ( $has_key || $needs_key ) {
+		if ( $has_key || $offer_key ) {
 			echo '<a class="wpcom-migration-button wpcom-migration-button--secondary" href="' . esc_url( Key_Page::page_url() ) . '">'
 				. ( $has_key ? esc_html__( 'Manage Migration Key', 'wpcom-migration' ) : esc_html__( 'Add Migration Key', 'wpcom-migration' ) )
 				. '</a>';
 		}
 		echo '</div>';
+	}
+
+	/**
+	 * Whether a reported migration is the one a start from here, still under
+	 * way, began: the start named it, or named no site.
+	 *
+	 * @param array $status The status, as Migration_Status::current() gives it.
+	 * @return bool
+	 */
+	private static function is_own_start( array $status ) {
+		if ( ! \Automattic\WPCOM_Migration\Migration_Start::is_started() ) {
+			return false;
+		}
+
+		$blog_id = \Automattic\WPCOM_Migration\Migration_Start::started_blog_id();
+		return null === $blog_id || $blog_id === $status['blog_id'];
 	}
 
 	/**

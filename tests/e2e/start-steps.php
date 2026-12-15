@@ -613,6 +613,39 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
 			wpcom_migration_e2e_expect_primary_count( $html, 1, $step );
 			wpcom_migration_e2e_expect_script( 'ready', $step );
+			// The key is how to go on if WordPress.com can't install it.
+			wpcom_migration_e2e_expect_contains( $html, 'Add Migration Key', $step );
+			break;
+
+		case 'status-ready-after-start':
+			// A start from here is set up before it runs: the screen still
+			// says it started, rather than to start it on WordPress.com.
+			wpcom_migration_e2e_mark_started();
+			wpcom_migration_e2e_status(
+				array(
+					'state' => 'ready',
+					'site'  => array(
+						'blog_id'    => WPCOM_MIGRATION_E2E_BLOG_ID_STARTED,
+						'manage_url' => WPCOM_MIGRATION_E2E_MANAGE_URL,
+					),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'Your migration has started.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Head over to WordPress.com to start', $step );
+			wpcom_migration_e2e_expect_script( 'ready', $step, true );
+
+			// Another site set up and waiting isn't this start's.
+			wpcom_migration_e2e_status(
+				array(
+					'state' => 'ready',
+					'site'  => array( 'blog_id' => 1 ),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'Head over to WordPress.com to start', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Your migration has started.', $step );
+			Migration_Start::forget();
 			break;
 
 		case 'status-needs-attention':
@@ -645,14 +678,14 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_script( 'failed', $step );
 
 			// When WordPress.com couldn't connect to the site, the key is the
-			// way around it.
+			// way around it, whether or not the finding has a label.
 			wpcom_migration_e2e_status(
 				array(
 					'state'    => 'paused',
 					'findings' => array(
 						array(
 							'code'  => Migration_Status::CONNECTION_FAILED_FINDING,
-							'label' => 'We couldn\'t connect to your site',
+							'label' => null,
 						),
 					),
 				)
@@ -662,6 +695,14 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_contains( $html, 'Add Migration Key', $step );
 			wpcom_migration_e2e_expect_contains( $html, 'href="' . esc_url( Key_Page::page_url() ) . '"', $step );
 			wpcom_migration_e2e_expect_primary_count( $html, 1, $step );
+
+			// With a key stored, the way around is replacing it.
+			Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
+			$html = wpcom_migration_e2e_render_start_screen();
+			Exporter::discard_public_key();
+			wpcom_migration_e2e_expect_contains( $html, 'replace the one stored here', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Manage Migration Key', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Copy over the migration key instead', $step );
 			break;
 
 		case 'status-preview':
@@ -798,9 +839,15 @@ function wpcom_migration_e2e_start_step( $step ) {
 				throw new RuntimeException( "Step '$step': an older call-off should leave the start in place." );
 			}
 
-			// Nor does one when the start named no site.
+			// Nor does one when the start named no site, whatever site the
+			// call-off names.
 			wpcom_migration_e2e_mark_started( null );
-			wpcom_migration_e2e_status( array( 'state' => 'cancelled' ) );
+			wpcom_migration_e2e_status(
+				array(
+					'state' => 'cancelled',
+					'site'  => array( 'blog_id' => 0 ),
+				)
+			);
 			if ( ! Migration_Start::is_started() ) {
 				throw new RuntimeException( "Step '$step': a call-off should leave a start that named no site in place." );
 			}

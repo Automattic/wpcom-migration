@@ -180,8 +180,8 @@ class Migration_Status {
 
 	/**
 	 * The current user's status of this site's migration: { state, message,
-	 * error, findings, manage_url, blog_id, preview, domain, poll_after }, or
-	 * null
+	 * error, findings, connection_failed, manage_url, blog_id, preview,
+	 * domain, poll_after }, or null
 	 * when it's unknown or not asked for. It is asked for only while the start
 	 * is switched on and the user is connected.
 	 *
@@ -234,17 +234,6 @@ class Migration_Status {
 	public static function is_cancelled_for( $blog_id ) {
 		$status = self::current();
 		return null !== $status && 'cancelled' === $status['state'] && $blog_id === $status['blog_id'];
-	}
-
-	/**
-	 * Whether a status reports that WordPress.com couldn't connect to this
-	 * site to copy it.
-	 *
-	 * @param array $status A status, as current() gives it.
-	 * @return bool
-	 */
-	public static function needs_key( array $status ) {
-		return in_array( self::CONNECTION_FAILED_FINDING, array_column( $status['findings'], 'code' ), true );
 	}
 
 	/**
@@ -408,15 +397,18 @@ class Migration_Status {
 			return null;
 		}
 
-		$findings = array();
+		// Every finding counts for the connection failure, labelled or not;
+		// up to ten labels are shown.
+		$findings          = array();
+		$connection_failed = false;
 		if ( isset( $answer['findings'] ) && is_array( $answer['findings'] ) ) {
 			foreach ( $answer['findings'] as $finding ) {
+				if ( self::CONNECTION_FAILED_FINDING === self::text( $finding, 'code' ) ) {
+					$connection_failed = true;
+				}
 				$label = self::text( $finding, 'label' );
 				if ( '' !== $label && count( $findings ) < 10 ) {
-					$findings[] = array(
-						'code'  => sanitize_key( self::text( $finding, 'code' ) ),
-						'label' => $label,
-					);
+					$findings[] = $label;
 				}
 			}
 		}
@@ -444,15 +436,16 @@ class Migration_Status {
 			: null;
 
 		return array(
-			'state'      => $answer['state'],
-			'message'    => self::text( $answer['progress'] ?? null, 'message' ),
-			'error'      => self::text( $answer['error'] ?? null, 'message' ),
-			'findings'   => $findings,
-			'manage_url' => self::link( $answer['site'] ?? null, 'manage_url' ),
-			'blog_id'    => isset( $answer['site']['blog_id'] ) && is_int( $answer['site']['blog_id'] ) ? $answer['site']['blog_id'] : null,
-			'preview'    => $preview,
-			'domain'     => $domain,
-			'poll_after' => $poll_after,
+			'state'             => $answer['state'],
+			'message'           => self::text( $answer['progress'] ?? null, 'message' ),
+			'error'             => self::text( $answer['error'] ?? null, 'message' ),
+			'findings'          => $findings,
+			'connection_failed' => $connection_failed,
+			'manage_url'        => self::link( $answer['site'] ?? null, 'manage_url' ),
+			'blog_id'           => isset( $answer['site']['blog_id'] ) && is_int( $answer['site']['blog_id'] ) ? $answer['site']['blog_id'] : null,
+			'preview'           => $preview,
+			'domain'            => $domain,
+			'poll_after'        => $poll_after,
 		);
 	}
 

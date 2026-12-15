@@ -164,6 +164,17 @@ class Migration_Start {
 	}
 
 	/**
+	 * The site on WordPress.com the start under way named, or null when it
+	 * named none or no start is under way.
+	 *
+	 * @return int|null
+	 */
+	public static function started_blog_id() {
+		$started = get_option( self::STARTED_OPTION );
+		return self::is_started() && isset( $started['blog_id'] ) ? (int) $started['blog_id'] : null;
+	}
+
+	/**
 	 * Deletes the record of a start. Runs on deactivation.
 	 */
 	public static function forget() {

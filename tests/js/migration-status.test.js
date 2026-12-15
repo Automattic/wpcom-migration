@@ -221,8 +221,8 @@ test( 'a failed ask asks again later', async () => {
 	assert.equal( erroring.timers.length, 1 );
 } );
 
-test( 'a refusal stops it', async () => {
-	for ( const status of [ 401, 403 ] ) {
+test( 'a refusal, or a missing route, stops it', async () => {
+	for ( const status of [ 401, 403, 404 ] ) {
 		const page = load( { config: CONFIG, respond: answer( { code: 'rest_forbidden' }, status ) } );
 		await page.tick();
 		assert.equal( page.reloads, 0 );
