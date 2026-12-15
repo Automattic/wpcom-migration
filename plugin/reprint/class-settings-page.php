@@ -225,15 +225,15 @@ class Settings_Page {
 	}
 
 	/**
-	 * Renders what goes under the heading. A user connected to WordPress.com
-	 * with no site waiting there starts the migration here where
-	 * Migration_Start is on, and is sent on to WordPress.com once it has
-	 * started; elsewhere they are sent on to it,
-	 * or, without a key, to where a migration begins when no
-	 * site of theirs is waiting there; with a key stored, the primary button sends them on
-	 * too, while a secondary one still offers the connection; anyone else is
-	 * asked to connect, with the migration key as the fallback. Either way the
-	 * key button is there, adding one or managing the one stored.
+	 * Renders what goes under the heading. Where Migration_Start::offer()
+	 * says so, a user connected to WordPress.com starts the migration here,
+	 * and is sent on to WordPress.com once it has started. Otherwise a
+	 * connected user is sent on to it, or, without a key, to where a migration
+	 * begins when no site of theirs is waiting there; with a key stored, the
+	 * primary button sends them on too, while a secondary one still offers the
+	 * connection; anyone else is asked to connect, with the migration key as
+	 * the fallback. Either way the key button is there, adding one or managing
+	 * the one stored.
 	 */
 	private function render_body() {
 		if ( ! Access::can_migrate() ) {
@@ -252,13 +252,10 @@ class Settings_Page {
 		$section        = $this->connection_section;
 		$user_connected = null !== $section && \Automattic\WPCOM_Migration\Connection::is_user_connected();
 		$has_key        = '' !== Key_Page::stored_key();
-		$can_start      = $user_connected && \Automattic\WPCOM_Migration\Migration_Start::is_enabled();
-		$started        = $can_start && null !== \Automattic\WPCOM_Migration\Migration_Start::stored_status();
-		$unmatched      = ! $started && $user_connected && ! $has_key && \Automattic\WPCOM_Migration\Continue_Url::is_unmatched();
-		// Only where WordPress.com answered that no site of theirs is waiting:
-		// a user who set one up there, or pasted its key, migrates to it, and
-		// one WordPress.com didn't answer for is sent there as before.
-		$starts_here = $can_start && $unmatched;
+		$offer          = null !== $section ? \Automattic\WPCOM_Migration\Migration_Start::offer() : null;
+		$started        = 'started' === $offer;
+		$starts_here    = 'start' === $offer;
+		$unmatched      = null === $offer && $user_connected && ! $has_key && \Automattic\WPCOM_Migration\Continue_Url::is_unmatched();
 
 		if ( $started ) {
 			self::render_sentence( __( 'Your migration has started. Follow it on WordPress.com. This site will stay online while it\'s copied.', 'wpcom-migration' ) );

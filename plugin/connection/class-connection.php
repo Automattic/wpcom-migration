@@ -232,7 +232,7 @@ class Connection {
 
 	/**
 	 * Leaves WordPress.com on deactivation: disconnects and forgets every
-	 * user's stored destination and the migration's last status, on the current site and, on a network
+	 * user's stored destination, on the current site and, on a network
 	 * deactivation, on every site on the network's list.
 	 *
 	 * Must run before Exporter::discard_credentials() empties the list.
@@ -249,13 +249,11 @@ class Connection {
 	}
 
 	/**
-	 * Disconnects the current site and forgets its stored destinations and
-	 * its migration's last status.
+	 * Disconnects the current site and forgets its stored destinations.
 	 */
 	public static function leave_site() {
 		self::disconnect();
 		Continue_Url::forget_all();
-		Migration_Start::forget();
 	}
 
 	/**
@@ -271,6 +269,9 @@ class Connection {
 		}
 
 		Continue_Url::forget();
+		// A start was made by a connected user; whoever connects next makes
+		// their own.
+		Migration_Start::forget();
 
 		if ( $was_connected && ! self::is_site_connected() ) {
 			self::record_event( 'disconnected', array( 'user_id' => get_current_user_id() ) );

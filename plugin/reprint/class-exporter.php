@@ -448,7 +448,8 @@ class Exporter {
 	 * Does not check Utils::key_auth_required(). Callers do. A key that is
 	 * not usable throws PublicKeyServer's InvalidArgumentException.
 	 *
-	 * @param string $pasted_key The sanitized pasted key text.
+	 * @param string $pasted_key The key text: sanitized pasted text, or the key
+	 *                           WordPress.com handed over.
 	 * @param string $source     'pasted' or 'start'. See PUBLIC_KEY_SOURCE_OPTION.
 	 * @return bool True when the key was stored, false when it was already enrolled.
 	 * @throws Credential_Storage_Exception When the key could not be stored.
@@ -469,6 +470,7 @@ class Exporter {
 			array(
 				'user_id' => get_current_user_id(),
 				'key_id'  => Utils::public_key_fingerprint( $public_key ),
+				'source'  => $source,
 			)
 		);
 

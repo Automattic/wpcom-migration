@@ -22,15 +22,17 @@ use WP_Error;
  * The Migrate button's form handler and the WordPress.com requests behind it.
  *
  * Starting takes two requests, both signed with the current user's token:
- * POST /migration-plugin/start creates the preview site, configures the
- * migration and answers with the export key; this site stores the key; POST
- * /migration-plugin/run then queues the copy. The key is stored before the
- * run is queued, so WordPress.com never reaches the export endpoint ahead of
- * it, and WordPress.com never calls back into this site to install it.
+ * POST /migration-plugin/start creates the preview site and answers with the
+ * export key; this site stores the key; POST /migration-plugin/run then has
+ * WordPress.com copy the site. The key is stored before the run is asked for,
+ * so WordPress.com never reaches the export endpoint ahead of it, and
+ * WordPress.com never calls back into this site to install it.
  *
- * Off until the wpcom_migration_start_enabled filter turns it on, and only
- * for a user WordPress.com has no site waiting for: one who set up their new
- * site there migrates to it from there, as before.
+ * Off until the wpcom_migration_start_enabled filter turns it on. Even then,
+ * offer() decides, for the screen and the handler alike, and never lets a
+ * start replace a credential it did not store itself: a user who set up their
+ * new site on WordPress.com, or pasted its key, migrates to it from there, as
+ * before.
  */
 class Migration_Start {
 
@@ -56,27 +58,50 @@ class Migration_Start {
 	const CODE_QUERY_ARG = 'wpcom_migration_start_code';
 
 	/**
-	 * Option holding { status, fetched_at }: WordPress.com's last answer about
-	 * this site's migration.
+	 * Option holding the record of the last start from this site:
+	 * { user_id, site_url, credential_id, run_requested, state }. See
+	 * remember().
 	 *
 	 * @var string
 	 */
-	const STATUS_OPTION = 'wpcom_migration_start_status';
+	const RECORD_OPTION = 'wpcom_migration_start_record';
 
 	/**
-	 * Where a start may come from, for WordPress.com's attribution. The first
-	 * is the default.
+	 * Option held while a start is under way, so a second post waits its turn
+	 * rather than racing the first to store a key. Holds when it was taken.
 	 *
-	 * @var string[]
+	 * @var string
 	 */
-	const REFS = array( 'plugin', 'jetpack-cta' );
+	const LOCK_OPTION = 'wpcom_migration_start_lock';
 
 	/**
-	 * Seconds each request may take. Starting creates a site on WordPress.com.
+	 * Seconds after which a lock is taken to be left behind by a request that
+	 * died, and may be taken again.
 	 *
 	 * @var int
 	 */
-	const TIMEOUT = 30;
+	const LOCK_TTL = 120;
+
+	/**
+	 * Seconds the start request may take: it creates a site on WordPress.com.
+	 *
+	 * @var int
+	 */
+	const START_TIMEOUT = 30;
+
+	/**
+	 * Seconds the run request may take: it only asks for the copy.
+	 *
+	 * @var int
+	 */
+	const RUN_TIMEOUT = 15;
+
+	/**
+	 * States the run request may answer with. Anything else is not understood.
+	 *
+	 * @var string[]
+	 */
+	const RUN_STATES = array( 'creating_site', 'running', 'paused', 'failed', 'completed' );
 
 	/**
 	 * Registers the form handler.
@@ -87,7 +112,7 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether the screen offers to start the migration here.
+	 * Whether starting here is switched on.
 	 *
 	 * @return bool
 	 */
@@ -102,14 +127,41 @@ class Migration_Start {
 	}
 
 	/**
+	 * What the screen offers the current user, and the handler allows.
+	 *
+	 * 'started' once their own start has asked WordPress.com to copy the
+	 * site, while WordPress.com still names that site as theirs; 'start' when
+	 * they may start, or ask again after a start of theirs went wrong; null
+	 * otherwise, for the screen as it was before this class.
+	 *
+	 * A start is only offered where WordPress.com answered that no site of
+	 * theirs is waiting, and where no credential is stored that some other
+	 * setup put there: a key pasted from WordPress.com, one WordPress.com
+	 * installed, or one another user's start stored.
+	 *
+	 * @return string|null
+	 */
+	public static function offer() {
+		if ( ! self::is_enabled() || ! Connection::is_user_connected() ) {
+			return null;
+		}
+
+		if ( self::is_own_start() ) {
+			return self::record()['run_requested'] ? 'started' : 'start';
+		}
+
+		if ( self::has_foreign_credential() ) {
+			return null;
+		}
+
+		return Continue_Url::is_unmatched() ? 'start' : null;
+	}
+
+	/**
 	 * Starts the migration and redirects back to the screen with the result.
 	 */
 	public function handle_start() {
-		if ( ! Access::can_migrate() ) {
-			wp_die( esc_html( Access::refusal() ) );
-		}
-
-		check_admin_referer( self::START_ACTION );
+		$this->authorize();
 
 		if ( ! self::is_enabled() ) {
 			wp_safe_redirect( Connect_Page::page_url() );
@@ -120,19 +172,24 @@ class Migration_Start {
 			self::redirect_with_notice( 'not_connected' );
 		}
 
-		// A user who set up their new site on WordPress.com migrates to it from
-		// there, as the screen tells them. Only an answer of no site waiting
-		// lets this start one, as the screen only offers it then, or a start
-		// of this site's own being asked again.
-		if ( null === self::stored_status() && ! Continue_Url::is_unmatched() ) {
+		// A post from a page loaded before the answer changed, or not from
+		// the page at all, gets the screen as it is now.
+		if ( 'start' !== self::offer() ) {
 			wp_safe_redirect( Connect_Page::page_url() );
 			exit;
 		}
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Checked above.
-		$ref = sanitize_key( wp_unslash( $_REQUEST['ref'] ?? '' ) );
+		if ( ! self::lock() ) {
+			self::redirect_with_notice( 'failed', 'start_in_progress' );
+		}
 
-		$status = self::start( $ref );
+		// Leaving the page must not stop the request between storing the key
+		// and asking for the run.
+		ignore_user_abort( true );
+
+		$status = self::start();
+		self::unlock();
+
 		if ( is_wp_error( $status ) ) {
 			self::redirect_with_notice( 'failed', $status->get_error_code() );
 		}
@@ -142,22 +199,22 @@ class Migration_Start {
 
 	/**
 	 * Asks WordPress.com to start the migration, stores the export key it
-	 * answers with, and has WordPress.com run the migration. Asking again
+	 * answers with, and asks WordPress.com to run the migration. Asking again
 	 * while a migration is under way answers with that one and its key.
 	 *
-	 * @param string $ref Where the start came from, one of REFS.
 	 * @return array|WP_Error The migration's status, or why it did not start.
 	 */
-	public static function start( $ref = '' ) {
+	public static function start() {
 		$status = self::request(
 			'/migration-plugin/start',
 			array(
 				'source_url'      => home_url(),
-				'site_title'      => get_bloginfo( 'name' ),
-				'timezone_string' => (string) get_option( 'timezone_string' ),
+				// The option holds the title HTML-escaped.
+				'site_title'      => wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ),
+				'timezone_string' => wp_timezone_string(),
 				'credential'      => Utils::key_auth_required() ? 'public_key' : 'secret',
-				'ref'             => in_array( $ref, self::REFS, true ) ? $ref : self::REFS[0],
-			)
+			),
+			self::START_TIMEOUT
 		);
 
 		if ( is_wp_error( $status ) ) {
@@ -170,39 +227,57 @@ class Migration_Start {
 			return $status;
 		}
 
-		// A finished migration needs no key.
+		$site_url = self::site_url( $status );
+		if ( null === $site_url ) {
+			return new WP_Error( 'unexpected_response', 'WordPress.com answered with no site.' );
+		}
+
+		// Only a finished migration comes back without a key.
 		if ( ! isset( $status['export_key'] ) ) {
-			self::remember( $status );
+			if ( 'completed' !== $status['state'] ) {
+				return new WP_Error( 'unexpected_response', 'WordPress.com answered with no export key.' );
+			}
+			self::remember( $site_url, self::credential_id(), true, $status['state'] );
 			return $status;
 		}
 
-		$key_id = self::install_key( $status['export_key'] );
-		if ( is_wp_error( $key_id ) ) {
-			return $key_id;
+		$installed = self::install_key( $status['export_key'] );
+		if ( is_wp_error( $installed ) ) {
+			return $installed;
 		}
 
-		$status = self::request(
+		// Recorded before the run is asked for, so that if asking fails, the
+		// user may ask again: the key in place is then this start's own.
+		self::remember( $site_url, self::credential_id(), false, $status['state'] );
+		Continue_Url::forget();
+
+		$run = self::request(
 			'/migration-plugin/run',
 			array(
 				'source_url' => home_url(),
-				'key_id'     => $key_id,
-			)
+				'key_id'     => $installed,
+			),
+			self::RUN_TIMEOUT
 		);
 
-		if ( ! is_wp_error( $status ) ) {
-			self::remember( $status );
-			// The new site is now the one waiting; the screen's button asks afresh.
-			Continue_Url::forget();
+		if ( is_wp_error( $run ) ) {
+			return $run;
 		}
 
-		return $status;
+		if ( ! in_array( $run['state'], self::RUN_STATES, true ) ) {
+			return new WP_Error( 'unexpected_response', 'WordPress.com answered with a state it should not have.' );
+		}
+
+		self::remember( $site_url, self::credential_id(), true, $run['state'] );
+
+		return $run;
 	}
 
 	/**
 	 * Stores the export key WordPress.com answered with, as the credential
 	 * this host verifies.
 	 *
-	 * @param mixed $export_key { type, value, key_id } from the answer.
+	 * @param mixed $export_key { type, value } from the answer.
 	 * @return string|null|WP_Error The stored public key's id, null for a
 	 *                              secret, or why it was not stored.
 	 */
@@ -224,8 +299,8 @@ class Migration_Start {
 				return new WP_Error( 'credential_not_stored', $exception->getMessage() );
 			}
 
-			// Our own fingerprint of what we stored, not the one WordPress.com
-			// sent: /run checks it against the key it configured.
+			// Our own fingerprint of what we stored, not one WordPress.com
+			// sent: the run checks it against the key it configured.
 			return Utils::public_key_fingerprint( Exporter::stored_public_key() );
 		}
 
@@ -234,7 +309,7 @@ class Migration_Start {
 		}
 
 		$secret = $export_key['value'];
-		if ( 1 !== preg_match( '/^[0-9a-f]{64}$/', $secret ) ) {
+		if ( 1 !== preg_match( '/\A[0-9a-f]{64}\z/', $secret ) ) {
 			return new WP_Error( 'invalid_export_key', 'The shared secret is not 64 hexadecimal characters.' );
 		}
 
@@ -249,20 +324,85 @@ class Migration_Start {
 	}
 
 	/**
+	 * Names the credential this host verifies, without holding it: the public
+	 * key's fingerprint, or a hash of the secret. '' when none is stored.
+	 *
+	 * @return string
+	 */
+	private static function credential_id() {
+		if ( Utils::key_auth_required() ) {
+			$public_key = Exporter::stored_public_key();
+			return '' === $public_key ? '' : 'key:' . Utils::public_key_fingerprint( $public_key );
+		}
+
+		$secret = Exporter::stored_secret();
+		return '' === $secret ? '' : 'secret:' . hash( 'sha256', $secret );
+	}
+
+	/**
+	 * Whether a credential is stored that the current user's start didn't
+	 * store: one pasted or installed for a site set up on WordPress.com, or
+	 * one another user's start stored. Starting would replace it.
+	 *
+	 * @return bool
+	 */
+	private static function has_foreign_credential() {
+		$credential_id = self::credential_id();
+		if ( '' === $credential_id ) {
+			return false;
+		}
+
+		$record = self::record();
+		return null === $record || get_current_user_id() !== $record['user_id'] || $credential_id !== $record['credential_id'];
+	}
+
+	/**
+	 * Whether the record is the current user's start, the credential stored
+	 * is the one it stored, and WordPress.com still names its site as the one
+	 * waiting for them. Once the migration is done, or the site gone,
+	 * WordPress.com names none, and the record no longer counts.
+	 *
+	 * @return bool
+	 */
+	private static function is_own_start() {
+		$record = self::record();
+
+		return null !== $record
+			&& get_current_user_id() === $record['user_id']
+			&& self::credential_id() === $record['credential_id']
+			&& Continue_Url::destination() === $record['site_url'];
+	}
+
+	/**
+	 * The site's address on WordPress.com in an answer: where the screen's
+	 * button leads, the same address the destination lookup answers with.
+	 *
+	 * @param array $status The answer.
+	 * @return string|null
+	 */
+	private static function site_url( array $status ) {
+		$url = $status['site']['manage_url'] ?? null;
+
+		return is_string( $url ) && 0 === strpos( $url, 'https://' ) ? $url : null;
+	}
+
+	/**
 	 * POSTs to WordPress.com as the current user.
 	 *
-	 * @param string $path Path under wpcom/v2.
-	 * @param array  $body The JSON body.
-	 * @return array|WP_Error The answer, or an error carrying WordPress.com's
-	 *                        code and its status, retry_after and reason.
+	 * @param string $path    Path under wpcom/v2.
+	 * @param array  $body    The JSON body.
+	 * @param int    $timeout Seconds the request may take.
+	 * @return array|WP_Error The answer, carrying a state, or an error with
+	 *                        WordPress.com's code. Its message is kept for
+	 *                        logs; the screen shows only the code.
 	 */
-	private static function request( $path, array $body ) {
+	private static function request( $path, array $body, $timeout ) {
 		$response = Client::wpcom_json_api_request_as_user(
 			$path,
 			'2',
 			array(
 				'method'      => 'POST',
-				'timeout'     => self::TIMEOUT,
+				'timeout'     => $timeout,
 				// The endpoints never redirect.
 				'redirection' => 0,
 			),
@@ -271,23 +411,17 @@ class Migration_Start {
 		);
 
 		if ( is_wp_error( $response ) ) {
-			return new WP_Error( 'wpcom_unreachable', $response->get_error_message() );
+			return new WP_Error( 'wpcom_unreachable', $response->get_error_message(), array( 'transport_code' => $response->get_error_code() ) );
 		}
 
 		$code   = (int) wp_remote_retrieve_response_code( $response );
 		$answer = json_decode( wp_remote_retrieve_body( $response ), true );
 
 		if ( $code >= 400 ) {
-			$data = is_array( $answer ) && isset( $answer['data'] ) && is_array( $answer['data'] ) ? $answer['data'] : array();
-
 			return new WP_Error(
 				is_array( $answer ) && isset( $answer['code'] ) && is_string( $answer['code'] ) ? sanitize_key( $answer['code'] ) : 'wpcom_http_' . $code,
 				is_array( $answer ) && isset( $answer['message'] ) && is_string( $answer['message'] ) ? $answer['message'] : '',
-				array(
-					'status'      => $code,
-					'retry_after' => isset( $data['retry_after'] ) ? (int) $data['retry_after'] : null,
-					'reason'      => isset( $data['reason'] ) && is_string( $data['reason'] ) ? sanitize_key( $data['reason'] ) : null,
-				)
+				array( 'status' => $code )
 			);
 		}
 
@@ -305,51 +439,84 @@ class Migration_Start {
 	private static function announce_plugin() {
 		Plugin_Storage::update_active_plugins_option();
 
-		// Jetpack Sync's own hook; it sends the list on this request's shutdown.
+		// Jetpack Sync's own hook: it sends the list again.
 		do_action( 'jetpack_sync_unlock_sync_callable' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Jetpack's hook.
 	}
 
 	/**
-	 * Stores WordPress.com's answer about the migration.
+	 * Records the current user's start.
 	 *
-	 * @param array $status The answer.
+	 * @param string $site_url      The site's address on WordPress.com.
+	 * @param string $credential_id What credential_id() names now.
+	 * @param bool   $run_requested Whether WordPress.com was asked to copy.
+	 * @param string $state         The state WordPress.com last answered with.
 	 */
-	private static function remember( array $status ) {
+	private static function remember( $site_url, $credential_id, $run_requested, $state ) {
 		update_option(
-			self::STATUS_OPTION,
+			self::RECORD_OPTION,
 			array(
-				'status'     => $status,
-				'fetched_at' => time(),
+				'user_id'       => get_current_user_id(),
+				'site_url'      => $site_url,
+				'credential_id' => $credential_id,
+				'run_requested' => $run_requested,
+				'state'         => $state,
 			),
 			false
 		);
 	}
 
 	/**
-	 * WordPress.com's last answer about this site's migration, if any.
+	 * The record of the last start from this site, if any.
 	 *
 	 * @return array|null
 	 */
-	public static function stored_status() {
-		$stored = get_option( self::STATUS_OPTION );
+	public static function record() {
+		$record = get_option( self::RECORD_OPTION );
 
-		return is_array( $stored ) && isset( $stored['status'] ) && is_array( $stored['status'] ) ? $stored['status'] : null;
+		if ( ! is_array( $record ) || ! isset( $record['user_id'], $record['site_url'], $record['credential_id'], $record['run_requested'], $record['state'] ) ) {
+			return null;
+		}
+
+		return $record;
 	}
 
 	/**
-	 * Deletes the stored answer. Runs when the site leaves WordPress.com.
+	 * Deletes the record. Runs when the site disconnects from WordPress.com.
 	 */
 	public static function forget() {
-		delete_option( self::STATUS_OPTION );
+		delete_option( self::RECORD_OPTION );
+	}
+
+	/**
+	 * Takes the lock, unless a start that isn't stale holds it.
+	 *
+	 * @return bool Whether this request holds it now.
+	 */
+	private static function lock() {
+		$taken_at = get_option( self::LOCK_OPTION );
+		if ( false !== $taken_at && time() - (int) $taken_at > self::LOCK_TTL ) {
+			delete_option( self::LOCK_OPTION );
+		}
+
+		// add_option() inserts only where no row exists, so one request wins.
+		return add_option( self::LOCK_OPTION, time(), '', false );
+	}
+
+	/**
+	 * Releases the lock.
+	 */
+	private static function unlock() {
+		delete_option( self::LOCK_OPTION );
 	}
 
 	/**
 	 * Renders the form that starts the migration, as the screen's primary
-	 * button.
+	 * button. The button disables itself once pressed, so a second press
+	 * doesn't post again.
 	 */
 	public static function render_start_button() {
 		?>
-		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="this.querySelector( 'button' ).disabled = true;">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::START_ACTION ); ?>" />
 			<?php wp_nonce_field( self::START_ACTION ); ?>
 			<button type="submit" class="wpcom-migration-button">
@@ -357,17 +524,6 @@ class Migration_Start {
 			</button>
 		</form>
 		<?php
-	}
-
-	/**
-	 * The page where WordPress.com shows the migration, once it has a site.
-	 *
-	 * @return string|null
-	 */
-	public static function manage_url() {
-		$status = self::stored_status();
-
-		return isset( $status['site']['manage_url'] ) && is_string( $status['site']['manage_url'] ) ? $status['site']['manage_url'] : null;
 	}
 
 	/**
@@ -411,6 +567,18 @@ class Migration_Start {
 		$args[] = self::NOTICE_QUERY_ARG;
 		$args[] = self::CODE_QUERY_ARG;
 		return $args;
+	}
+
+	/**
+	 * Stops a form post that is not a nonce-carrying request from someone
+	 * who may migrate the site. See Access.
+	 */
+	private function authorize() {
+		if ( ! Access::can_migrate() ) {
+			wp_die( esc_html( Access::refusal() ) );
+		}
+
+		check_admin_referer( self::START_ACTION );
 	}
 
 	/**
