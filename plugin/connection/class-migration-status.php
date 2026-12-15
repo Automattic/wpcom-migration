@@ -43,7 +43,15 @@ class Migration_Status {
 	 *
 	 * @var string[]
 	 */
-	const UNDER_WAY_STATES = array( 'ready', 'creating_site', 'running' );
+	const UNDER_WAY_STATES = array( 'creating_site', 'running' );
+
+	/**
+	 * The finding WordPress.com reports when it couldn't connect to this site
+	 * to copy it: the user copies over the migration key instead.
+	 *
+	 * @var string
+	 */
+	const CONNECTION_FAILED_FINDING = 'source_connection_failed';
 
 	/**
 	 * States in which the migration stopped and waits for the user on
@@ -62,11 +70,12 @@ class Migration_Status {
 	const TRANSIENT_PREFIX = 'wpcom_migration_status_';
 
 	/**
-	 * Seconds until the next attempt after a failed fetch.
+	 * Seconds until the next attempt after a failed fetch: longer than
+	 * SETTLED_TTL, so a WordPress.com that can't answer isn't asked often.
 	 *
 	 * @var int
 	 */
-	const RETRY_AFTER = MINUTE_IN_SECONDS;
+	const RETRY_AFTER = 2 * MINUTE_IN_SECONDS;
 
 	/**
 	 * Seconds an answer is kept when WordPress.com doesn't say when to ask
@@ -97,14 +106,6 @@ class Migration_Status {
 	 * @var int
 	 */
 	const TIMEOUT = 3;
-
-	/**
-	 * Seconds this site's clock and WordPress.com's may differ by, when
-	 * comparing when a migration started with when a start here succeeded.
-	 *
-	 * @var int
-	 */
-	const CLOCK_SKEW = 5 * MINUTE_IN_SECONDS;
 
 	/**
 	 * Hosts whose links the screen follows, and their subdomains.
@@ -158,8 +159,9 @@ class Migration_Status {
 	}
 
 	/**
-	 * Answers the script: the state, the progress message and when to ask
-	 * again. A state of null means unknown, or not shown here.
+	 * Answers the script: the state, the progress message, whether a start
+	 * from this site is under way, and when to ask again. A state of null
+	 * means unknown, or not shown here.
 	 *
 	 * @return WP_REST_Response
 	 */
@@ -170,6 +172,7 @@ class Migration_Status {
 			array(
 				'state'      => null === $status ? null : $status['state'],
 				'message'    => null === $status ? '' : $status['message'],
+				'started'    => Connection::is_user_connected() && Migration_Start::is_started(),
 				'poll_after' => self::poll_after( $status ),
 			)
 		);
@@ -177,7 +180,8 @@ class Migration_Status {
 
 	/**
 	 * The current user's status of this site's migration: { state, message,
-	 * findings, manage_url, preview, domain, started_at, poll_after }, or null
+	 * error, findings, manage_url, blog_id, preview, domain, poll_after }, or
+	 * null
 	 * when it's unknown or not asked for. It is asked for only while the start
 	 * is switched on and the user is connected.
 	 *
@@ -221,18 +225,26 @@ class Migration_Status {
 	}
 
 	/**
-	 * Whether WordPress.com reports, to the current user, that the latest
-	 * migration of this site was called off, and that it started no earlier
-	 * than a time, give or take CLOCK_SKEW. One that started before is an
-	 * older migration, not the one a start at that time began.
+	 * Whether WordPress.com reports, to the current user, that the migration
+	 * into a site was called off.
 	 *
-	 * @param int $since A Unix time.
+	 * @param int $blog_id The site on WordPress.com.
 	 * @return bool
 	 */
-	public static function is_cancelled_since( $since ) {
+	public static function is_cancelled_for( $blog_id ) {
 		$status = self::current();
-		return null !== $status && 'cancelled' === $status['state']
-			&& null !== $status['started_at'] && $status['started_at'] >= $since - self::CLOCK_SKEW;
+		return null !== $status && 'cancelled' === $status['state'] && $blog_id === $status['blog_id'];
+	}
+
+	/**
+	 * Whether a status reports that WordPress.com couldn't connect to this
+	 * site to copy it.
+	 *
+	 * @param array $status A status, as current() gives it.
+	 * @return bool
+	 */
+	public static function needs_key( array $status ) {
+		return in_array( self::CONNECTION_FAILED_FINDING, array_column( $status['findings'], 'code' ), true );
 	}
 
 	/**
@@ -298,12 +310,15 @@ class Migration_Status {
 
 	/**
 	 * Enqueues the script that asks again while the migration moves, and
-	 * reloads the screen when its state changes. The screen calls it while it
+	 * reloads the screen when its state changes, or, on the screen that says a
+	 * start is under way, when it no longer is. The screen calls it while it
 	 * renders; the script goes in the footer.
 	 *
-	 * @param string $state The state the screen shows: one of STATES.
+	 * @param string    $state   The state the screen shows: one of STATES.
+	 * @param bool|null $started Whether the screen says a start is under way,
+	 *                           or null when the screen doesn't depend on it.
 	 */
-	public static function enqueue_script( $state ) {
+	public static function enqueue_script( $state, $started = null ) {
 		$plugin_file = dirname( __DIR__ ) . '/wpcom_migration.php';
 		$plugin_data = get_file_data( $plugin_file, array( 'Version' => 'Version' ) );
 		$version     = '' !== $plugin_data['Version'] ? $plugin_data['Version'] : false;
@@ -322,6 +337,7 @@ class Migration_Status {
 					'url'       => rest_url( 'wpcom-migration/v1/migration/status' ),
 					'nonce'     => wp_create_nonce( 'wp_rest' ),
 					'state'     => $state,
+					'started'   => $started,
 					'pollAfter' => self::poll_after( self::current() ),
 				)
 			) . ';',
@@ -396,8 +412,11 @@ class Migration_Status {
 		if ( isset( $answer['findings'] ) && is_array( $answer['findings'] ) ) {
 			foreach ( $answer['findings'] as $finding ) {
 				$label = self::text( $finding, 'label' );
-				if ( '' !== $label ) {
-					$findings[] = $label;
+				if ( '' !== $label && count( $findings ) < 10 ) {
+					$findings[] = array(
+						'code'  => sanitize_key( self::text( $finding, 'code' ) ),
+						'label' => $label,
+					);
 				}
 			}
 		}
@@ -420,8 +439,6 @@ class Migration_Status {
 			);
 		}
 
-		$started_at = strtotime( self::text( $answer, 'started_at' ) );
-
 		$poll_after = isset( $answer['poll_after'] ) && is_int( $answer['poll_after'] )
 			? max( self::MIN_TTL, min( self::MAX_TTL, $answer['poll_after'] ) )
 			: null;
@@ -429,11 +446,12 @@ class Migration_Status {
 		return array(
 			'state'      => $answer['state'],
 			'message'    => self::text( $answer['progress'] ?? null, 'message' ),
-			'findings'   => array_slice( array_values( array_unique( $findings ) ), 0, 10 ),
+			'error'      => self::text( $answer['error'] ?? null, 'message' ),
+			'findings'   => $findings,
 			'manage_url' => self::link( $answer['site'] ?? null, 'manage_url' ),
+			'blog_id'    => isset( $answer['site']['blog_id'] ) && is_int( $answer['site']['blog_id'] ) ? $answer['site']['blog_id'] : null,
 			'preview'    => $preview,
 			'domain'     => $domain,
-			'started_at' => false === $started_at ? null : $started_at,
 			'poll_after' => $poll_after,
 		);
 	}

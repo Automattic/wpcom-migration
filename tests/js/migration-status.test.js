@@ -163,15 +163,50 @@ test( 'reloads once the state changes', async () => {
 	assert.equal( page.timers.length, 0 );
 } );
 
-test( 'an unknown state changes nothing and asks again later', async () => {
+test( 'an unknown state changes nothing and asks again when the answer says', async () => {
 	const page = load( {
 		config: CONFIG,
-		respond: answer( { state: null, message: '', poll_after: 60 } ),
+		respond: answer( { state: null, message: '', poll_after: 120 } ),
 	} );
 	await page.tick();
 	assert.equal( page.reloads, 0 );
 	assert.equal( page.timers.length, 1 );
-	assert.equal( page.timers[ 0 ].delay, 5000 );
+	assert.equal( page.timers[ 0 ].delay, 120000 );
+
+	const silent = load( { config: CONFIG, respond: answer( { state: null } ) } );
+	await silent.tick();
+	assert.equal( silent.timers[ 0 ].delay, 5000 );
+} );
+
+test( 'on the started screen, reloads once the start is no longer under way', async () => {
+	const started = { ...CONFIG, state: 'none', started: true };
+
+	const holding = load( {
+		config: started,
+		respond: answer( { state: 'none', message: '', started: true, poll_after: 60 } ),
+	} );
+	await holding.tick();
+	assert.equal( holding.reloads, 0 );
+	assert.equal( holding.timers.length, 1 );
+
+	// Even while the state is unknown.
+	const ended = load( {
+		config: started,
+		respond: answer( { state: null, message: '', started: false, poll_after: 120 } ),
+	} );
+	await ended.tick();
+	assert.equal( ended.reloads, 1 );
+	assert.equal( ended.timers.length, 0 );
+} );
+
+test( 'elsewhere, ignores whether a start is under way', async () => {
+	const page = load( {
+		config: { ...CONFIG, started: null },
+		respond: answer( { state: 'running', message: '', started: true, poll_after: 5 } ),
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 0 );
+	assert.equal( page.timers.length, 1 );
 } );
 
 test( 'a failed ask asks again later', async () => {

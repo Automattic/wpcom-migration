@@ -1,8 +1,9 @@
 /**
  * Asks the plugin's status route how the migration is going while the screen
  * is open. Updates the progress line as it changes, and reloads the screen
- * once the state differs from the one it shows. An unknown state, or a failed
- * ask, changes nothing: it asks again later. A refusal, as once the nonce has
+ * once the state differs from the one it shows, or, on the screen that says a
+ * start is under way, once it no longer is. An unknown state, or a failed
+ * ask, changes nothing: it asks again when the answer says, or later. A refusal, as once the nonce has
  * expired, stops it: asking again would be refused too.
  */
 ( function () {
@@ -42,8 +43,22 @@
 					return;
 				}
 
-				if ( ! status || typeof status.state !== 'string' ) {
+				if ( ! status ) {
 					schedule( config.pollAfter );
+					return;
+				}
+
+				if (
+					typeof config.started === 'boolean' &&
+					typeof status.started === 'boolean' &&
+					status.started !== config.started
+				) {
+					window.location.reload();
+					return;
+				}
+
+				if ( typeof status.state !== 'string' ) {
+					schedule( status.poll_after || config.pollAfter );
 					return;
 				}
 
