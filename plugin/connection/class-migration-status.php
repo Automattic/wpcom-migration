@@ -99,6 +99,14 @@ class Migration_Status {
 	const TIMEOUT = 3;
 
 	/**
+	 * Seconds this site's clock and WordPress.com's may differ by, when
+	 * comparing when a migration started with when a start here succeeded.
+	 *
+	 * @var int
+	 */
+	const CLOCK_SKEW = 5 * MINUTE_IN_SECONDS;
+
+	/**
 	 * Hosts whose links the screen follows, and their subdomains.
 	 *
 	 * @var string[]
@@ -113,12 +121,12 @@ class Migration_Status {
 	const SCRIPT_HANDLE = 'wpcom-migration-status';
 
 	/**
-	 * The status for this request: an array, null when unknown, or false
-	 * until looked up.
+	 * The statuses looked up in this request, by site and user: an array, or
+	 * null when unknown.
 	 *
-	 * @var array|null|false
+	 * @var array<string,array|null>
 	 */
-	private static $status = false;
+	private static $statuses = array();
 
 	/**
 	 * Registers the script's route.
@@ -129,9 +137,13 @@ class Migration_Status {
 
 	/**
 	 * Registers GET wpcom-migration/v1/migration/status, the script's way to
-	 * learn that the state changed.
+	 * learn that the state changed, while the start is switched on.
 	 */
 	public static function register_routes() {
+		if ( ! Migration_Start::is_enabled() ) {
+			return;
+		}
+
 		register_rest_route(
 			'wpcom-migration/v1',
 			'/migration/status',
@@ -165,9 +177,9 @@ class Migration_Status {
 
 	/**
 	 * The current user's status of this site's migration: { state, message,
-	 * findings, manage_url, preview, domain, poll_after }, or null when it's
-	 * unknown or not asked for. It is asked for only while the start is
-	 * switched on and the user is connected.
+	 * findings, manage_url, preview, domain, started_at, poll_after }, or null
+	 * when it's unknown or not asked for. It is asked for only while the start
+	 * is switched on and the user is connected.
 	 *
 	 * @return array|null
 	 */
@@ -176,11 +188,24 @@ class Migration_Status {
 			return null;
 		}
 
-		if ( false === self::$status ) {
-			self::$status = self::lookup();
+		$key = self::memo_key();
+		if ( ! array_key_exists( $key, self::$statuses ) ) {
+			self::$statuses[ $key ] = self::lookup();
 		}
 
-		return self::$status;
+		return self::$statuses[ $key ];
+	}
+
+	/**
+	 * Whether WordPress.com answered that no migration of this site is under
+	 * way, waiting for the user or completed: none, or one called off. An
+	 * unknown status is not that answer.
+	 *
+	 * @return bool
+	 */
+	public static function reports_none() {
+		$status = self::current();
+		return null !== $status && in_array( $status['state'], array( 'none', 'cancelled' ), true );
 	}
 
 	/**
@@ -196,14 +221,18 @@ class Migration_Status {
 	}
 
 	/**
-	 * Whether WordPress.com reports that the latest migration of this site was
-	 * called off.
+	 * Whether WordPress.com reports, to the current user, that the latest
+	 * migration of this site was called off, and that it started no earlier
+	 * than a time, give or take CLOCK_SKEW. One that started before is an
+	 * older migration, not the one a start at that time began.
 	 *
+	 * @param int $since A Unix time.
 	 * @return bool
 	 */
-	public static function is_cancelled() {
+	public static function is_cancelled_since( $since ) {
 		$status = self::current();
-		return null !== $status && 'cancelled' === $status['state'];
+		return null !== $status && 'cancelled' === $status['state']
+			&& null !== $status['started_at'] && $status['started_at'] >= $since - self::CLOCK_SKEW;
 	}
 
 	/**
@@ -225,7 +254,7 @@ class Migration_Status {
 	 * again. Runs when a start succeeds or fails.
 	 */
 	public static function forget() {
-		self::$status = false;
+		unset( self::$statuses[ self::memo_key() ] );
 		delete_transient( self::transient() );
 	}
 
@@ -237,7 +266,7 @@ class Migration_Status {
 	public static function forget_all() {
 		global $wpdb;
 
-		self::$status = false;
+		self::$statuses = array();
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- No API deletes transients by prefix.
 		$wpdb->query(
@@ -247,6 +276,15 @@ class Migration_Status {
 				$wpdb->esc_like( '_transient_timeout_' . self::TRANSIENT_PREFIX ) . '%'
 			)
 		);
+	}
+
+	/**
+	 * The key of the current site and user's status in this request.
+	 *
+	 * @return string
+	 */
+	private static function memo_key() {
+		return get_current_blog_id() . ':' . get_current_user_id();
 	}
 
 	/**
@@ -382,6 +420,8 @@ class Migration_Status {
 			);
 		}
 
+		$started_at = strtotime( self::text( $answer, 'started_at' ) );
+
 		$poll_after = isset( $answer['poll_after'] ) && is_int( $answer['poll_after'] )
 			? max( self::MIN_TTL, min( self::MAX_TTL, $answer['poll_after'] ) )
 			: null;
@@ -393,6 +433,7 @@ class Migration_Status {
 			'manage_url' => self::link( $answer['site'] ?? null, 'manage_url' ),
 			'preview'    => $preview,
 			'domain'     => $domain,
+			'started_at' => false === $started_at ? null : $started_at,
 			'poll_after' => $poll_after,
 		);
 	}
@@ -436,7 +477,7 @@ class Migration_Status {
 	 */
 	public static function is_wordpress_com_url( $url ) {
 		$parts = wp_parse_url( $url );
-		if ( ! is_array( $parts ) || 'https' !== ( $parts['scheme'] ?? '' ) || ! isset( $parts['host'] )
+		if ( ! is_array( $parts ) || 'https' !== strtolower( $parts['scheme'] ?? '' ) || ! isset( $parts['host'] )
 			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['port'] ) ) {
 			return false;
 		}

@@ -269,7 +269,10 @@ class Settings_Page {
 
 		if ( $started ) {
 			// Until WordPress.com reports the migration, the script asks again.
-			\Automattic\WPCOM_Migration\Migration_Status::enqueue_script( 'none' );
+			// It knows the state this screen stands for, none or a call-off of
+			// another migration, so only a change reloads it.
+			$status = \Automattic\WPCOM_Migration\Migration_Status::current();
+			\Automattic\WPCOM_Migration\Migration_Status::enqueue_script( null === $status ? 'none' : $status['state'] );
 			self::render_sentence( __( 'Your migration has started. Follow it on WordPress.com. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
 			self::render_sentence( __( 'Keep this plugin active until the migration is done. We\'ll email you when your site is ready to preview.', 'wpcom-migration' ) );
 		} elseif ( $starts_here ) {
@@ -342,7 +345,7 @@ class Settings_Page {
 	 * - Paused or failed: what stopped it, and Continue on WordPress.com,
 	 *   where the user resolves it.
 	 * - Completed into a preview site: Preview your site and Keep this site,
-	 *   and when the preview runs out.
+	 *   and when the preview runs out, unless that has passed.
 	 * - Completed and kept, with the old domain to connect: Connect it.
 	 * - Completed otherwise: Continue on WordPress.com.
 	 *
@@ -382,7 +385,7 @@ class Settings_Page {
 			$buttons[] = array( $continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) );
 		} elseif ( null !== $preview && ( '' !== $preview['share_url'] || '' !== $preview['keep_url'] ) ) {
 			self::render_sentence( __( 'Your site has been copied into a free preview site on WordPress.com.', 'wpcom-migration' ) );
-			if ( null !== $preview['expires_at'] ) {
+			if ( null !== $preview['expires_at'] && $preview['expires_at'] > time() ) {
 				self::render_sentence(
 					/* translators: %s: a date, such as January 31, 2027. */
 					__( 'Look it over, then choose a plan to keep it. The preview is available until %s.', 'wpcom-migration' ),

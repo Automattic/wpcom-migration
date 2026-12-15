@@ -17,6 +17,7 @@
  * @package wpcom-migration
  */
 
+use Automattic\WPCOM_Migration\Connection;
 use Automattic\WPCOM_Migration\Continue_Url;
 use Automattic\WPCOM_Migration\Migration_Start;
 use Automattic\WPCOM_Migration\Migration_Status;
@@ -568,7 +569,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 					throw new RuntimeException( "Step '$step': should refuse $url" );
 				}
 			}
-			foreach ( array( 'https://wordpress.com/setup/', 'https://my.wordpress.com/sites/x', 'https://preview-e2e.wpcomstaging.com/?share=a' ) as $url ) {
+			foreach ( array( 'https://wordpress.com/setup/', 'https://my.wordpress.com/sites/x', 'https://preview-e2e.wpcomstaging.com/?share=a', 'HTTPS://wordpress.com/setup/' ) as $url ) {
 				if ( ! Migration_Status::is_wordpress_com_url( $url ) ) {
 					throw new RuntimeException( "Step '$step': should allow $url" );
 				}
@@ -633,6 +634,21 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
 			// Finished: nothing changes on its own, so nothing asks again.
 			wpcom_migration_e2e_expect_script( null, $step );
+
+			// A date that has passed isn't offered as one to come.
+			wpcom_migration_e2e_status(
+				array(
+					'state'   => 'completed',
+					'preview' => array(
+						'share_url'  => 'https://preview-e2e.wordpress.com/?share=abc',
+						'keep_url'   => 'https://wordpress.com/setup/plan-upgrade/plans',
+						'expires_at' => gmdate( 'c', time() - DAY_IN_SECONDS ),
+					),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'Look it over, then choose a plan to keep it.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'available until', $step );
 			break;
 
 		case 'status-kept':
@@ -677,21 +693,131 @@ function wpcom_migration_e2e_start_step( $step ) {
 			// screen offers another.
 			wpcom_migration_e2e_mark_started();
 			wpcom_migration_e2e_destination( null );
-			wpcom_migration_e2e_status( array( 'state' => 'cancelled' ) );
+			wpcom_migration_e2e_status(
+				array(
+					'state'      => 'cancelled',
+					'started_at' => gmdate( 'c', time() - 10 ),
+				)
+			);
 			$html = wpcom_migration_e2e_render_start_screen();
 			wpcom_migration_e2e_expect_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'Your migration has started.', $step );
 			wpcom_migration_e2e_expect_not_started( $step );
 			break;
 
+		case 'status-cancelled-earlier':
+			// A call-off WordPress.com reports for a migration that started
+			// before this start is an older one: the start still holds, and
+			// the script knows the state the screen stands for, so it doesn't
+			// reload over and over.
+			wpcom_migration_e2e_mark_started();
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_status(
+				array(
+					'state'      => 'cancelled',
+					'started_at' => gmdate( 'c', time() - DAY_IN_SECONDS ),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'Your migration has started.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
+			wpcom_migration_e2e_expect_script( 'cancelled', $step );
+			if ( false === get_option( Migration_Start::STARTED_OPTION ) ) {
+				throw new RuntimeException( "Step '$step': an older call-off should leave the start in place." );
+			}
+
+			// Nor does one without a start time.
+			wpcom_migration_e2e_status( array( 'state' => 'cancelled' ) );
+			if ( ! Migration_Start::is_started() ) {
+				throw new RuntimeException( "Step '$step': a call-off without a start time should leave the start in place." );
+			}
+			break;
+
+		case 'status-cancelled-other-admin':
+			// Another administrator's status is their own: a call-off it
+			// reports, even a recent one, doesn't end a start by someone
+			// else, and doesn't offer them another.
+			wpcom_migration_e2e_mark_started();
+			wpcom_migration_e2e_second_admin();
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_status(
+				array(
+					'state'      => 'cancelled',
+					'started_at' => gmdate( 'c' ),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'Your migration has started.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
+			if ( false === get_option( Migration_Start::STARTED_OPTION ) ) {
+				throw new RuntimeException( "Step '$step': another administrator's status should leave the start in place." );
+			}
+			Migration_Start::forget();
+			break;
+
+		case 'status-per-user':
+			// Each user's status is fetched with their own token and kept
+			// apart, in the request and across requests.
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			$first = Migration_Status::current();
+			wpcom_migration_e2e_second_admin();
+			Migration_Status::forget();
+			update_option( 'wpcom_migration_e2e_status_response', wp_json_encode( array( 'state' => 'failed' ) ) );
+			$second = Migration_Status::current();
+			if ( 'running' !== $first['state'] || 'failed' !== $second['state'] ) {
+				throw new RuntimeException( "Step '$step': each user should get their own status: " . wp_json_encode( array( $first, $second ) ) );
+			}
+			wpcom_migration_e2e_expect_requests( 'status', 2, $step );
+			$second_transient = Migration_Status::transient();
+			wp_set_current_user( 1 );
+			if ( 'running' !== Migration_Status::current()['state'] || Migration_Status::transient() === $second_transient ) {
+				throw new RuntimeException( "Step '$step': the first user's status should be theirs." );
+			}
+			wpcom_migration_e2e_expect_requests( 'status', 2, $step );
+			break;
+
+		case 'status-cache-ttl':
+			// Kept for as long as WordPress.com says to wait, within bounds,
+			// or a minute when it doesn't say.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			$cases = array(
+				array( 30, 30 ),
+				array( 1, Migration_Status::MIN_TTL ),
+				array( 99999, Migration_Status::MAX_TTL ),
+				array( null, Migration_Status::SETTLED_TTL ),
+				array( '5', Migration_Status::SETTLED_TTL ),
+			);
+			foreach ( $cases as $case ) {
+				wpcom_migration_e2e_status(
+					array(
+						'state'      => 'running',
+						'poll_after' => $case[0],
+					)
+				);
+				Migration_Status::current();
+				$ttl = (int) get_option( '_transient_timeout_' . Migration_Status::transient() ) - time();
+				if ( abs( $ttl - $case[1] ) > 2 ) {
+					throw new RuntimeException( "Step '$step': poll_after " . wp_json_encode( $case[0] ) . " should keep the status for {$case[1]}s, not {$ttl}s." );
+				}
+			}
+			wpcom_migration_e2e_status( 'fail' );
+			Migration_Status::current();
+			$ttl = (int) get_option( '_transient_timeout_' . Migration_Status::transient() ) - time();
+			if ( abs( $ttl - Migration_Status::RETRY_AFTER ) > 2 ) {
+				throw new RuntimeException( "Step '$step': an unknown status should be kept for RETRY_AFTER, not {$ttl}s." );
+			}
+			break;
+
 		case 'status-unknown':
-			// No answer isn't no migration: the screen is as it would be
-			// without the status, and asks again only after a while.
+			// No answer isn't no migration: nothing is shown or offered on
+			// the strength of it, and it asks again only after a while.
 			wpcom_migration_e2e_destination( null );
 			wpcom_migration_e2e_status( 'fail' );
 			$html = wpcom_migration_e2e_render_start_screen();
 			wpcom_migration_e2e_expect_not_contains( $html, 'Your migration is under way.', $step );
-			wpcom_migration_e2e_expect_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'set up your new site on WordPress.com first', $step );
 			$stored = get_transient( Migration_Status::transient() );
 			if ( ! is_array( $stored ) || null !== $stored['status'] ) {
 				throw new RuntimeException( "Step '$step': an unknown status should be kept as unknown: " . wp_json_encode( $stored ) );
@@ -704,6 +830,19 @@ function wpcom_migration_e2e_start_step( $step ) {
 					throw new RuntimeException( "Step '$step': should not understand $body" );
 				}
 			}
+			break;
+
+		case 'start-status-unknown':
+			// A completed migration started again would make a second site:
+			// without an answer, the handler doesn't start.
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_status( 'fail' );
+			wpcom_migration_e2e_post_start(); // Redirects and exits.
+			throw new RuntimeException( "Step '$step': the handler should redirect." );
+
+		case 'assert-status-unknown':
+			wpcom_migration_e2e_expect_turned_away( $step );
+			wpcom_migration_e2e_status( null );
 			break;
 
 		case 'status-request':
@@ -757,6 +896,14 @@ function wpcom_migration_e2e_start_step( $step ) {
 			}
 			break;
 
+		case 'status-route-disabled':
+			// With the start switched off, the route isn't there.
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			$response = wpcom_migration_e2e_status_route( true );
+			wpcom_migration_e2e_expect_rest_status( $response, 404, $step );
+			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
+			break;
+
 		case 'status-route-no-nonce':
 			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
 			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
@@ -803,6 +950,27 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_not_started( $step );
 			break;
 
+		case 'start-busy':
+			// Another preview being made for the user passes: trying again
+			// helps.
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_answer(
+				409,
+				array(
+					'code'    => 'preview_site_busy',
+					'message' => 'Busy.',
+					'data'    => array( 'status' => 409 ),
+				)
+			);
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_post_start(); // Redirects and exits.
+			throw new RuntimeException( "Step '$step': the handler should redirect." );
+
+		case 'assert-busy':
+			wpcom_migration_e2e_expect_redirect( 'failed', 'preview_site_busy', $step );
+			wpcom_migration_e2e_expect_not_started( $step );
+			break;
+
 		case 'render-refusals':
 			// Refusals WordPress.com explains get plain words; others keep
 			// their code.
@@ -811,13 +979,57 @@ function wpcom_migration_e2e_start_step( $step ) {
 				array( 'refused', 'preview_site_limit_reached', 'too_many_previews', 'You have too many free preview sites.' ),
 				array( 'failed', 'preview_site_rate_limited', '', 'Too many preview sites were created recently.' ),
 				array( 'refused', 'preview_site_blocked', '', '<code>preview_site_blocked</code>' ),
-				array( 'refused', 'preview_site_limit_reached', 'e2e_new_reason', '<code>preview_site_limit_reached</code>' ),
+				array( 'refused', 'preview_site_limit_reached', '', 'create another preview site for your account' ),
+				array( 'refused', 'preview_site_limit_reached', 'e2e_new_reason', 'create another preview site for your account' ),
+				array( 'failed', 'preview_site_busy', '', 'Another preview site is being created for your account.' ),
+				array( 'refused', 'e2e_unknown_code', '', '<code>e2e_unknown_code</code>' ),
 			);
 			foreach ( $cases as $case ) {
 				$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = $case[0];
 				$_GET[ Migration_Start::CODE_QUERY_ARG ]   = $case[1];
 				$_GET[ Migration_Start::REASON_QUERY_ARG ] = $case[2];
 				wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), $case[3], $step );
+			}
+			break;
+
+		case 'status-forgotten-on-authorize':
+			// Connecting again, perhaps as another account, asks again.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			Migration_Status::current();
+			do_action( 'jetpack_user_authorized', array() );
+			if ( false !== get_transient( Migration_Status::transient() ) ) {
+				throw new RuntimeException( "Step '$step': authorizing should forget the stored status." );
+			}
+			break;
+
+		case 'status-forgotten-on-disconnect':
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			Migration_Status::current();
+			add_filter( 'jetpack_connection_disconnect_site_wpcom', '__return_false' );
+			Connection::disconnect();
+			if ( false !== get_transient( Migration_Status::transient() ) ) {
+				throw new RuntimeException( "Step '$step': disconnecting should forget the stored status." );
+			}
+			break;
+
+		case 'status-forgotten-on-deactivation':
+			// Every user's stored status goes with the plugin.
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+			$second = wpcom_migration_e2e_user( 'e2e-second-admin', 'administrator' );
+			set_transient( Migration_Status::TRANSIENT_PREFIX . '1', array( 'status' => null ), HOUR_IN_SECONDS );
+			set_transient( Migration_Status::TRANSIENT_PREFIX . $second, array( 'status' => null ), HOUR_IN_SECONDS );
+			add_filter( 'jetpack_connection_disconnect_site_wpcom', '__return_false' );
+			deactivate_plugins( 'wpcom-migration/wpcom_migration.php' );
+			// Deleted from the table, which this request's cache doesn't see.
+			global $wpdb;
+			foreach ( array( 1, $second ) as $user_id ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Reads the table itself.
+				$left = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name = %s", '_transient_' . Migration_Status::TRANSIENT_PREFIX . $user_id ) );
+				if ( '0' !== (string) $left ) {
+					throw new RuntimeException( "Step '$step': deactivating should forget user $user_id's status." );
+				}
 			}
 			break;
 

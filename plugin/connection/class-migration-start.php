@@ -115,8 +115,10 @@ class Migration_Start {
 	 * Whether the current user may start the migration here: the start is on,
 	 * the host verifies keys and certificates, they are connected, no start
 	 * from this site is under way, no migration key is stored, WordPress.com
-	 * answered that no site of theirs is waiting, and it reports no migration
-	 * of this site that is under way, waiting for them or completed.
+	 * answered that no site of theirs is waiting, and it answered that no
+	 * migration of this site is under way, waiting for them or completed. No
+	 * answer is not that answer: a completed migration started again would
+	 * make a second site.
 	 *
 	 * A stored key belongs to a site set up on WordPress.com, pasted here or
 	 * installed by WordPress.com, and so does a site WordPress.com names; the
@@ -135,15 +137,19 @@ class Migration_Start {
 			&& ! self::is_started()
 			&& '' === Key_Page::stored_key()
 			&& Continue_Url::is_unmatched()
-			&& ! Migration_Status::reports_migration();
+			&& Migration_Status::reports_none();
 	}
 
 	/**
 	 * Whether a start from this site, by anyone, is under way: it succeeded,
-	 * and WordPress.com has neither installed the key since, nor reported the
-	 * migration called off, nor taken longer than STARTED_TTL. Once the key is
-	 * in place, the screen is the one for a site whose key WordPress.com
-	 * installed.
+	 * and WordPress.com has neither installed the key since, nor reported to
+	 * the user who started it that the migration it began was called off, nor
+	 * taken longer than STARTED_TTL. Once the key is in place, the screen is
+	 * the one for a site whose key WordPress.com installed.
+	 *
+	 * Only the user who started it is asked about the call-off: the status is
+	 * each user's own, and another administrator's may name an older
+	 * migration.
 	 *
 	 * @return bool
 	 */
@@ -153,7 +159,10 @@ class Migration_Start {
 			return false;
 		}
 
-		if ( '' !== Key_Page::stored_key() || time() - (int) $started['started_at'] > self::STARTED_TTL || Migration_Status::is_cancelled() ) {
+		$called_off = isset( $started['user_id'] ) && get_current_user_id() === (int) $started['user_id']
+			&& Migration_Status::is_cancelled_since( (int) $started['started_at'] );
+
+		if ( '' !== Key_Page::stored_key() || time() - (int) $started['started_at'] > self::STARTED_TTL || $called_off ) {
 			self::forget();
 			return false;
 		}
@@ -299,8 +308,9 @@ class Migration_Start {
 
 	/**
 	 * Whether trying again may help: WordPress.com couldn't be reached or
-	 * failed, answered in a way it shouldn't, didn't know the plugin yet, or
-	 * asked to be asked later. Any other refusal stands.
+	 * failed, answered in a way it shouldn't, didn't know the plugin yet, was
+	 * creating another preview site for the user, or asked to be asked later.
+	 * Any other refusal stands.
 	 *
 	 * @param WP_Error $error Why the start failed.
 	 * @return bool
@@ -309,7 +319,8 @@ class Migration_Start {
 		$data   = $error->get_error_data();
 		$status = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
 
-		return 0 === $status || $status >= 500 || 429 === $status || 'source_not_ready' === $error->get_error_code();
+		return 0 === $status || $status >= 500 || 429 === $status
+			|| in_array( $error->get_error_code(), array( 'source_not_ready', 'preview_site_busy' ), true );
 	}
 
 	/**
@@ -410,6 +421,20 @@ class Migration_Start {
 					esc_html__( 'Keep or delete one of them on %s, then try again.', 'wpcom-migration' ),
 					Settings_Page::wordpress_com_link()
 				);
+		}
+
+		if ( 'preview_site_limit_reached' === $code ) {
+			return '<strong>' . esc_html__( 'WordPress.com can\'t create another preview site for your account.', 'wpcom-migration' ) . '</strong> '
+				. sprintf(
+					/* translators: %s: a link reading "WordPress.com". */
+					esc_html__( 'Confirm your email address, or keep or delete one of your preview sites on %s, then try again.', 'wpcom-migration' ),
+					Settings_Page::wordpress_com_link()
+				);
+		}
+
+		if ( 'preview_site_busy' === $code ) {
+			return '<strong>' . esc_html__( 'Another preview site is being created for your account.', 'wpcom-migration' ) . '</strong> '
+				. esc_html__( 'Wait a moment, then try again.', 'wpcom-migration' );
 		}
 
 		if ( 'preview_site_rate_limited' === $code ) {

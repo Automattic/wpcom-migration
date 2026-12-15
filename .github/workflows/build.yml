@@ -100,6 +100,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+      - name: Test the screen's scripts
+        run: node --test tests/js/*.test.js
       - uses: actions/download-artifact@v8
         with:
           name: wpcom-migration

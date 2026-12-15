@@ -4,7 +4,7 @@
 	</div>
 
 	<div class="wpcom-migration-header__blogvault-logo">
-		Powered by <img src="<?php echo esc_url( plugins_url('../assets/img/blogvault-logo.png', __FILE__ ) ); ?>" alt="blogvault-logo">
+		Powered by <img src="<?php echo esc_url( plugins_url( '../assets/img/blogvault-logo.png', __FILE__ ) ); ?>" alt="blogvault-logo">
 	</div>
 </header>
 
@@ -13,7 +13,7 @@
 		<h1>Migrate your site to WordPress.com</h1>
 		<p>Get ready for better speed, security, and support. Just drop your email below to get started and we'll keep you updated throughout the migration process.</p>
 
-		<form class="wpcom-migration-form" action="<?php echo esc_url($this->bvinfo->appUrl()); ?>/migration/migrate" method="post" name="signup">
+		<form class="wpcom-migration-form" action="<?php echo esc_url( $this->bvinfo->appUrl() ); ?>/migration/migrate" method="post" name="signup">
 			<div class="wpcom-migration-section">
 				<div class="wpcom-migration-input-group">
 					<label for="wpcom-migration-email">Email address</label>
@@ -39,7 +39,7 @@
 				<button type="submit" id="migratesubmit">Continue</button>
 			</div>
 
-			<?php if ( defined( 'IS_ATOMIC' ) && IS_ATOMIC && defined( 'ATOMIC_CLIENT_ID' )  && '2' === ATOMIC_CLIENT_ID ) : ?>
+			<?php if ( defined( 'IS_ATOMIC' ) && IS_ATOMIC && defined( 'ATOMIC_CLIENT_ID' ) && '2' === ATOMIC_CLIENT_ID ) : ?>
 				<div class="wpcom-migration-key-section">
 					<h3>Migration in progress?</h3>
 					<p>Grab your key here.</p>
@@ -73,7 +73,7 @@
 
 			<div class="wpcom-migration-testimonial">
 				<div class="wpcom-migration-testimonial__text">Loved by our customers</div>
-				<img class="wpcom-migration-testimonial__image" src="<?php echo esc_url( plugins_url('../assets/img/testimonial.png', __FILE__ ) ); ?>" alt="testimonial" />
+				<img class="wpcom-migration-testimonial__image" src="<?php echo esc_url( plugins_url( '../assets/img/testimonial.png', __FILE__ ) ); ?>" alt="testimonial" />
 			</div>
 		</div>
 	</aside>
