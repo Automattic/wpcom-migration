@@ -175,6 +175,22 @@ class Migration_Start {
 	}
 
 	/**
+	 * Whether a reported migration is the one the start under way began: the
+	 * start named its site, or named none.
+	 *
+	 * @param array $status A status, as Migration_Status::current() gives it.
+	 * @return bool
+	 */
+	public static function owns( array $status ) {
+		if ( ! self::is_started() ) {
+			return false;
+		}
+
+		$blog_id = self::started_blog_id();
+		return null === $blog_id || $blog_id === $status['blog_id'];
+	}
+
+	/**
 	 * Deletes the record of a start. Runs on deactivation.
 	 */
 	public static function forget() {

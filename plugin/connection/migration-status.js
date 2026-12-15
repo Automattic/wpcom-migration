@@ -1,9 +1,10 @@
 /**
  * Asks the plugin's status route how the migration is going while the screen
- * is open. Updates the progress line as it changes, and reloads the screen
- * once the state or the progress step differs from the one it shows, or, on
- * the screen that says a start is under way, once it no longer is. It fills
- * the progress bar as the percent rises. An unknown state, or a failed
+ * is open. On the progress screen, redraws the bar, the steps and the
+ * message as they change, in the markup the screen renders. Reloads the
+ * screen once the state differs from the one it shows, or, on the screen
+ * that says a start is under way, once it no longer is. An unknown state, or
+ * a failed
  * ask, changes nothing: it asks again when the answer says, or later. A
  * refusal, as once the nonce has expired, or a missing route, as once the
  * start is switched off, stops it: asking again would get the same.
@@ -19,16 +20,59 @@
 	var progress = document.querySelector( '.wpcom-migration-progress' );
 	var bar = document.querySelector( '.wpcom-migration-progress-bar' );
 	var fill = bar && bar.querySelector( '.wpcom-migration-progress-bar__fill' );
+	var list = document.querySelector( '.wpcom-migration-steps' );
 
-	// Fills the bar to a percent, and tells screen readers.
-	function showPercent( percent ) {
-		if ( ! fill ) {
+	// Fills %1$d-style placeholders, and %% as a percent sign, in one pass:
+	// the values put in aren't read as placeholders.
+	function format( template, values ) {
+		return template.replace( /%(\d)\$[ds]|%%/g, function ( match, number ) {
+			return number ? String( values[ number - 1 ] ) : '%';
+		} );
+	}
+
+	// Redraws the bar and the steps from an answer, as the screen renders
+	// them: filled to the percent, or without one to the middle of the
+	// current step, pulsing.
+	function showProgress( status ) {
+		var steps = status.steps;
+		var step = status.step;
+		if (
+			! fill ||
+			! list ||
+			! Array.isArray( steps ) ||
+			typeof step !== 'number' ||
+			step < 1 ||
+			step > steps.length
+		) {
 			return;
 		}
-		fill.style.width = percent + '%';
-		bar.classList.remove( 'is-estimated' );
-		bar.setAttribute( 'aria-valuenow', String( percent ) );
-		bar.setAttribute( 'aria-valuetext', percent + '% · ' + bar.dataset.stepText );
+
+		var stepText = format( config.formats.step, [ step, steps.length, steps[ step - 1 ] ] );
+		var items = steps.map( function ( label, index ) {
+			var item = document.createElement( 'li' );
+			item.className = 'wpcom-migration-steps__step';
+			if ( index + 1 < step ) {
+				item.className += ' is-done';
+			} else if ( index + 1 === step ) {
+				item.className += ' is-current';
+				item.setAttribute( 'aria-current', 'step' );
+			}
+			item.textContent = label;
+			return item;
+		} );
+		list.replaceChildren.apply( list, items );
+
+		if ( typeof status.percent === 'number' ) {
+			fill.style.width = status.percent + '%';
+			bar.classList.remove( 'is-estimated' );
+			bar.setAttribute( 'aria-valuenow', String( status.percent ) );
+			bar.setAttribute( 'aria-valuetext', format( config.formats.percent, [ status.percent, stepText ] ) );
+		} else {
+			fill.style.width = Math.round( ( ( step - 0.5 ) / steps.length ) * 100 ) + '%';
+			bar.classList.add( 'is-estimated' );
+			bar.removeAttribute( 'aria-valuenow' );
+			bar.setAttribute( 'aria-valuetext', stepText );
+		}
 	}
 
 	function schedule( seconds ) {
@@ -82,24 +126,12 @@
 					return;
 				}
 
-				// Another step is listed differently: the screen shows it.
-				if (
-					typeof config.step === 'number' &&
-					typeof status.step === 'number' &&
-					status.step !== config.step
-				) {
-					window.location.reload();
-					return;
-				}
-
 				if ( progress && typeof status.message === 'string' ) {
 					progress.textContent = status.message;
 					progress.hidden = status.message === '';
 				}
 
-				if ( typeof status.percent === 'number' ) {
-					showPercent( status.percent );
-				}
+				showProgress( status );
 
 				schedule( status.poll_after );
 			} )
