@@ -211,12 +211,15 @@ class Manual_Page {
 			$this->redirect_with_notice( 'not_configured' );
 		}
 
-		if ( Exporter::stored_secret() === $secret ) {
-			$this->redirect_with_notice( 'unchanged' );
-		}
+		$unchanged = Exporter::stored_secret() === $secret;
 
+		// Stored even when unchanged, which restarts its clock.
 		if ( ! Exporter::store_secret( $secret ) ) {
 			$this->redirect_with_notice( 'storage_failure' );
+		}
+
+		if ( $unchanged ) {
+			$this->redirect_with_notice( 'unchanged' );
 		}
 
 		Exporter::record_event( 'secret_rotated', array( 'user_id' => get_current_user_id() ) );

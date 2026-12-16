@@ -10,6 +10,7 @@
 use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Reprint\Exporter;
 use Automattic\WPCOM_Migration\Reprint\Key_Page;
+use Automattic\WPCOM_Migration\Reprint\Manual_Page;
 use Automattic\WPCOM_Migration\Reprint\REST_Controller;
 use Automattic\WPCOM_Migration\Reprint\Settings_Page;
 use WordPress\Reprint\Server\PublicKeyClient;
@@ -93,6 +94,49 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			}
 			break;
 
+		case 'unauthenticated-no-write':
+			// Only a verified request may keep the key alive.
+			wpcom_migration_e2e_set_meta( Exporter::PUBLIC_KEY_OPTION, array( 'last_used_at' => time() - Exporter::LAST_USE_INTERVAL - 1 ) );
+			$before                = wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION );
+			list( $other_private ) = PublicKeyClient::generate_keypair();
+			$attempts              = array(
+				'unsigned'      => static function () {
+					return wpcom_migration_e2e_signed_export( null );
+				},
+				'unknown key'   => static function () use ( $other_private ) {
+					return wpcom_migration_e2e_signed_export( new PublicKeyClient( $other_private ) );
+				},
+				'bad signature' => static function () {
+					return wpcom_migration_e2e_signed_export( wpcom_migration_e2e_key_client(), true );
+				},
+			);
+			foreach ( $attempts as $label => $attempt ) {
+				$exporter = $attempt();
+				if ( null !== $exporter->served || array() === $exporter->errors ) {
+					throw new RuntimeException( "Step '$step': the $label request should be refused." );
+				}
+				if ( wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION ) !== $before ) {
+					throw new RuntimeException( "Step '$step': the $label request changed the metadata." );
+				}
+			}
+			break;
+
+		case 'record-use-checks-key':
+			// record_use() writes only over the verified key's own metadata.
+			$record = new ReflectionMethod( Exporter::class, 'record_use' );
+			$record->setAccessible( true );
+			wpcom_migration_e2e_set_meta( Exporter::PUBLIC_KEY_OPTION, array( 'last_used_at' => time() - Exporter::LAST_USE_INTERVAL - 1 ) );
+			$before = wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION );
+			$record->invoke( null, Exporter::PUBLIC_KEY_OPTION, 'another-key-id' );
+			if ( wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION ) !== $before ) {
+				throw new RuntimeException( "Step '$step': another key's use should not write this key's metadata." );
+			}
+			$record->invoke( null, Exporter::PUBLIC_KEY_OPTION, wpcom_migration_e2e_meta( Exporter::PUBLIC_KEY_OPTION )['key_id'] );
+			if ( abs( time() - wpcom_migration_e2e_meta( Exporter::PUBLIC_KEY_OPTION )['last_used_at'] ) > 5 ) {
+				throw new RuntimeException( "Step '$step': the key's own use should write last_used_at." );
+			}
+			break;
+
 		case 'kept-under-ttl':
 			$age = Exporter::UNUSED_TTL - 60;
 			wpcom_migration_e2e_set_meta(
@@ -162,6 +206,7 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 				throw new RuntimeException( "Step '$step': could not store a key." );
 			}
 			delete_option( Exporter::PUBLIC_KEY_META_OPTION );
+			delete_option( Exporter::META_UPGRADED_OPTION );
 			update_option( Exporter::PUBLIC_KEY_SOURCE_OPTION, 'api', false );
 
 			if ( Exporter::stored_public_key() !== $public_key ) {
@@ -169,6 +214,137 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			}
 			wpcom_migration_e2e_expect_meta( Exporter::PUBLIC_KEY_OPTION, Utils::public_key_fingerprint( $public_key ), 'api', 0, $step );
 			Exporter::discard_public_key();
+			break;
+
+		case 'same-key-restored-during-expiry':
+			// The key is judged expired, then WordPress.com installs the same
+			// key again before the expiry's deletes run. The key must survive.
+			list( , $public_key ) = PublicKeyClient::generate_keypair();
+			if ( ! Exporter::store_public_key( $public_key, 'api' ) ) {
+				throw new RuntimeException( "Step '$step': could not store a key." );
+			}
+			wpcom_migration_e2e_set_meta(
+				Exporter::PUBLIC_KEY_OPTION,
+				array(
+					'stored_at' => time() - Exporter::UNUSED_TTL - 1,
+					'user_id'   => 0,
+				)
+			);
+
+			$restored = null;
+			$race     = static function ( $query ) use ( $public_key, &$race, &$restored ) {
+				if ( ! preg_match( '/^\s*DELETE\b/i', $query ) || false === strpos( $query, Exporter::PUBLIC_KEY_OPTION ) ) {
+					return $query;
+				}
+				remove_filter( 'query', $race );
+				$restored = Exporter::store_public_key( $public_key, 'api' );
+				return $query;
+			};
+			add_filter( 'query', $race );
+			$events = wpcom_migration_e2e_count_events();
+			$stored = Exporter::stored_public_key();
+			remove_filter( 'query', $race );
+
+			if ( true !== $restored ) {
+				throw new RuntimeException( "Step '$step': the key should be stored again mid-expiry." );
+			}
+			if ( $public_key !== $stored || wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_OPTION ) !== $public_key ) {
+				throw new RuntimeException( "Step '$step': the key stored again should survive." );
+			}
+			if ( isset( $events->counts['public_key_expired'] ) || Exporter::public_key_expired() ) {
+				throw new RuntimeException( "Step '$step': nothing expired, so nothing should say so." );
+			}
+			wpcom_migration_e2e_expect_meta( Exporter::PUBLIC_KEY_OPTION, Utils::public_key_fingerprint( $public_key ), 'api', 1, $step );
+			Exporter::discard_public_key();
+			break;
+
+		case 'paste-same-key-restarts':
+			// Pasting the stored key again restarts its clock, as an install does.
+			list( , $public_key ) = PublicKeyClient::generate_keypair();
+			$pem                  = Utils::public_key_to_pem( $public_key );
+			wpcom_migration_e2e_post( Key_Page::CONNECT_ACTION, array( Key_Page::KEY_FIELD => $pem ) );
+			wpcom_migration_e2e_expect_redirect( $key_page, Settings_Page::page_url(), $step );
+			wpcom_migration_e2e_set_meta(
+				Exporter::PUBLIC_KEY_OPTION,
+				array(
+					'source'       => 'api',
+					'user_id'      => 0,
+					'stored_at'    => time() - DAY_IN_SECONDS,
+					'last_used_at' => time() - HOUR_IN_SECONDS,
+				)
+			);
+			wpcom_migration_e2e_post( Key_Page::CONNECT_ACTION, array( Key_Page::KEY_FIELD => $pem ) );
+			wpcom_migration_e2e_expect_redirect( $key_page, Settings_Page::page_url(), $step );
+			wpcom_migration_e2e_expect_meta( Exporter::PUBLIC_KEY_OPTION, Utils::public_key_fingerprint( $public_key ), 'pasted', 1, $step );
+			Exporter::discard_public_key();
+
+			// Saving the stored secret again on the Manual screen does the same.
+			Utils::override_key_auth_required_for_tests( false );
+			$secret = 'restart-secret-0123456789abcdef0123456789abcdef';
+			if ( ! Exporter::store_secret( $secret ) ) {
+				throw new RuntimeException( "Step '$step': could not store the secret." );
+			}
+			wpcom_migration_e2e_set_meta(
+				Exporter::SECRET_OPTION,
+				array(
+					'stored_at'    => time() - DAY_IN_SECONDS,
+					'last_used_at' => time() - HOUR_IN_SECONDS,
+				)
+			);
+			wpcom_migration_e2e_post( Manual_Page::SAVE_SECRET_ACTION, array( Manual_Page::SECRET_FIELD => $secret ) );
+			wpcom_migration_e2e_expect_manual_redirect( add_query_arg( Manual_Page::NOTICE_QUERY_ARG, 'unchanged', Manual_Page::page_url() ), $step );
+			wpcom_migration_e2e_expect_meta( Exporter::SECRET_OPTION, substr( hash( 'sha256', $secret ), 0, 16 ), '', 1, $step );
+			Exporter::discard_secret();
+			Utils::override_key_auth_required_for_tests( null );
+			break;
+
+		case 'legacy-secret':
+			// A secret stored before #47, with no metadata and no upgrade marker.
+			Utils::override_key_auth_required_for_tests( false );
+			$secret = 'legacy-secret-0123456789abcdef0123456789abcdef';
+			if ( ! Exporter::store_secret( $secret ) ) {
+				throw new RuntimeException( "Step '$step': could not store the secret." );
+			}
+			delete_option( Exporter::SECRET_META_OPTION );
+			delete_option( Exporter::META_UPGRADED_OPTION );
+			if ( Exporter::stored_secret() !== $secret ) {
+				throw new RuntimeException( "Step '$step': a secret from before #47 should be kept once." );
+			}
+			wpcom_migration_e2e_expect_meta( Exporter::SECRET_OPTION, substr( hash( 'sha256', $secret ), 0, 16 ), '', 0, $step );
+
+			// Once only: deleting its metadata now expires it.
+			delete_option( Exporter::SECRET_META_OPTION );
+			wpcom_migration_e2e_expect_secret_expired( $step );
+
+			// So does metadata for another secret.
+			Exporter::store_secret( $secret );
+			wpcom_migration_e2e_set_meta( Exporter::SECRET_OPTION, array( 'key_id' => 'another-secret' ) );
+			wpcom_migration_e2e_expect_secret_expired( $step );
+
+			// A site whose first secret came after #47 never gets the grace.
+			Exporter::discard_site_credentials();
+			if ( false !== get_option( Exporter::META_UPGRADED_OPTION ) ) {
+				throw new RuntimeException( "Step '$step': discarding the credentials should delete the upgrade marker." );
+			}
+			Exporter::store_secret( $secret );
+			delete_option( Exporter::SECRET_META_OPTION );
+			wpcom_migration_e2e_expect_secret_expired( $step );
+			Utils::override_key_auth_required_for_tests( null );
+			break;
+
+		case 'discard-counts-credentials':
+			// Metadata left without its credential isn't a credential discarded.
+			list( , $public_key ) = PublicKeyClient::generate_keypair();
+			Exporter::store_public_key( $public_key, 'api' );
+			delete_option( Exporter::PUBLIC_KEY_OPTION );
+			$events = wpcom_migration_e2e_count_events();
+			Exporter::discard_site_credentials();
+			if ( isset( $events->counts['credentials_discarded'] ) ) {
+				throw new RuntimeException( "Step '$step': leftover metadata alone should not report credentials discarded." );
+			}
+			if ( false !== wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION ) ) {
+				throw new RuntimeException( "Step '$step': the leftover metadata should still be deleted." );
+			}
 			break;
 
 		case 'conditional-delete':
@@ -226,6 +402,14 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			wpcom_migration_e2e_expect_served( wpcom_migration_e2e_signed_export( new Site_Export_HMAC_Client( $secret ) ), $step );
 			if ( abs( time() - wpcom_migration_e2e_meta( Exporter::SECRET_OPTION )['last_used_at'] ) > 5 ) {
 				throw new RuntimeException( "Step '$step': a signed export should set the secret's last_used_at." );
+			}
+
+			// A bad signature doesn't count as use.
+			wpcom_migration_e2e_set_meta( Exporter::SECRET_OPTION, array( 'last_used_at' => time() - Exporter::LAST_USE_INTERVAL - 1 ) );
+			$before   = wpcom_migration_e2e_raw_option( Exporter::SECRET_META_OPTION );
+			$exporter = wpcom_migration_e2e_signed_export( new Site_Export_HMAC_Client( $secret ), true );
+			if ( null !== $exporter->served || wpcom_migration_e2e_raw_option( Exporter::SECRET_META_OPTION ) !== $before ) {
+				throw new RuntimeException( "Step '$step': a bad signature should be refused and leave the metadata alone." );
 			}
 
 			wpcom_migration_e2e_set_meta(
@@ -366,13 +550,75 @@ function wpcom_migration_e2e_expect_served( $exporter, $step ) {
 }
 
 /**
+ * An option's raw value in the database, bypassing every cache.
+ *
+ * @param string $option Option name.
+ * @return string|false False when there is no row.
+ */
+function wpcom_migration_e2e_raw_option( $option ) {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- The test checks the row itself.
+	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $option ) );
+	return null === $value ? false : $value;
+}
+
+/**
+ * Fails unless the stored secret reads as expired, and is deleted.
+ *
+ * @param string $step Step name.
+ * @throws RuntimeException When it doesn't.
+ */
+function wpcom_migration_e2e_expect_secret_expired( $step ) {
+	wp_cache_delete( Exporter::SECRET_META_OPTION, 'options' );
+	wp_cache_delete( 'notoptions', 'options' );
+	$events = wpcom_migration_e2e_count_events();
+	if ( '' !== Exporter::stored_secret() || false !== wpcom_migration_e2e_raw_option( Exporter::SECRET_OPTION ) ) {
+		throw new RuntimeException( "Step '$step': a secret without its own metadata should be expired and deleted." );
+	}
+	if ( 1 !== ( $events->counts['secret_expired'] ?? 0 ) ) {
+		throw new RuntimeException( "Step '$step': expected one secret_expired event, got: " . wp_json_encode( $events->counts ) );
+	}
+}
+
+/**
+ * Fails unless the Manual screen's secret form redirects to the URL.
+ *
+ * @param string $expected The URL.
+ * @param string $step     Step name.
+ * @throws RuntimeException When it doesn't.
+ */
+function wpcom_migration_e2e_expect_manual_redirect( $expected, $step ) {
+	$location = null;
+	$filter   = static function ( $url ) use ( &$location ) {
+		$location = $url;
+		throw new RuntimeException( 'manual redirect' );
+	};
+	add_filter( 'wp_redirect', $filter );
+	try {
+		( new Manual_Page( WP_PLUGIN_DIR . '/wpcom-migration/wpcom_migration.php' ) )->handle_save_secret();
+		throw new RuntimeException( "Step '$step': the handler returned without redirecting." );
+	} catch ( RuntimeException $exception ) {
+		if ( 'manual redirect' !== $exception->getMessage() ) {
+			throw $exception;
+		}
+	} finally {
+		remove_filter( 'wp_redirect', $filter );
+	}
+
+	if ( $expected !== $location ) {
+		throw new RuntimeException( "Step '$step': expected a redirect to $expected, got $location." );
+	}
+}
+
+/**
  * Sends the exporter a preflight request signed by the client, and records
  * what it would have served or refused.
  *
- * @param PublicKeyClient|Site_Export_HMAC_Client $client The signing client.
+ * @param PublicKeyClient|Site_Export_HMAC_Client|null $client The signing client, or null for an unsigned request.
+ * @param bool                                         $tamper Whether to replace the signature with junk.
  * @return Exporter With public $served and $errors.
  */
-function wpcom_migration_e2e_signed_export( $client ) {
+function wpcom_migration_e2e_signed_export( $client, $tamper = false ) {
 	$url = home_url( '/?' . Exporter::QUERY_VAR . '&endpoint=preflight' );
 
 	$_GET                      = array(
@@ -386,8 +632,12 @@ function wpcom_migration_e2e_signed_export( $client ) {
 			unset( $_SERVER[ $name ] );
 		}
 	}
-	foreach ( $client->get_auth_headers( 'GET', $url ) as $name => $value ) {
+	$headers = null === $client ? array() : $client->get_auth_headers( 'GET', $url );
+	foreach ( $headers as $name => $value ) {
 		$_SERVER[ 'HTTP_' . strtoupper( str_replace( '-', '_', $name ) ) ] = $value;
+	}
+	if ( $tamper ) {
+		$_SERVER['HTTP_X_AUTH_SIGNATURE'] = base64_encode( random_bytes( 32 ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- A junk signature.
 	}
 
 	$exporter = new class() extends Exporter {

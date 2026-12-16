@@ -75,6 +75,15 @@ class Exporter {
 	const PUBLIC_KEY_EXPIRED_OPTION = 'wpcom_migration_reprint_public_key_expired_at';
 
 	/**
+	 * Option listing the credential options whose metadata is past its
+	 * one-time upgrade. After it, a credential without metadata of its own
+	 * counts as expired.
+	 *
+	 * @var string
+	 */
+	const META_UPGRADED_OPTION = 'wpcom_migration_reprint_meta_upgraded';
+
+	/**
 	 * Each credential's metadata option.
 	 *
 	 * @var string[]
@@ -109,6 +118,7 @@ class Exporter {
 		self::PUBLIC_KEY_OPTION,
 		self::SECRET_META_OPTION,
 		self::PUBLIC_KEY_META_OPTION,
+		self::META_UPGRADED_OPTION,
 	);
 
 	/**
@@ -381,9 +391,13 @@ class Exporter {
 	 */
 	private static function delete_credentials() {
 		$had_any = false;
-		foreach ( self::GUARDED_OPTIONS as $option ) {
+		foreach ( array_keys( self::META_OPTIONS ) as $option ) {
 			$had_any = delete_option( $option ) || $had_any;
 		}
+		foreach ( self::META_OPTIONS as $option ) {
+			delete_option( $option );
+		}
+		delete_option( self::META_UPGRADED_OPTION );
 		delete_option( self::PUBLIC_KEY_SOURCE_OPTION );
 		delete_option( self::PUBLIC_KEY_EXPIRED_OPTION );
 		foreach ( self::OBSOLETE_OPTIONS as $option ) {
@@ -433,16 +447,7 @@ class Exporter {
 			return false;
 		}
 
-		self::write_option( self::SECRET_OPTION, $secret );
-
-		// Read back rather than trust update_option(): it reports false for an
-		// unchanged value.
-		if ( get_option( self::SECRET_OPTION ) !== $secret ) {
-			return false;
-		}
-
-		self::write_option( self::SECRET_META_OPTION, self::new_meta( self::SECRET_OPTION, $secret, '' ) );
-		return true;
+		return self::store_credential( self::SECRET_OPTION, $secret, '' );
 	}
 
 	/**
@@ -460,15 +465,91 @@ class Exporter {
 			return false;
 		}
 
-		self::write_option( self::PUBLIC_KEY_OPTION, $public_key );
-		if ( get_option( self::PUBLIC_KEY_OPTION ) !== $public_key ) {
+		if ( ! self::store_credential( self::PUBLIC_KEY_OPTION, $public_key, $source ) ) {
 			return false;
 		}
 
-		self::write_option( self::PUBLIC_KEY_META_OPTION, self::new_meta( self::PUBLIC_KEY_OPTION, $public_key, $source ) );
 		delete_option( self::PUBLIC_KEY_SOURCE_OPTION );
 		delete_option( self::PUBLIC_KEY_EXPIRED_OPTION );
 		return true;
+	}
+
+	/**
+	 * Stores a credential with new metadata, starting its clock now even when
+	 * the value is unchanged.
+	 *
+	 * The metadata goes first. A request expiring the old credential deletes
+	 * its metadata only while it is the row it judged, so after this rewrite
+	 * that delete misses and the credential stays. A failed write reports
+	 * failure: one before the credential's leaves the old credential as it
+	 * was; one after it leaves the old credential with metadata that isn't
+	 * its own, so it counts as expired, and it was being replaced anyway.
+	 *
+	 * @param string $option The credential's option.
+	 * @param string $value  The credential.
+	 * @param string $source 'api', 'pasted', or '' for unknown.
+	 * @return bool Whether the credential and its metadata are now stored.
+	 */
+	private static function store_credential( $option, $value, $source ) {
+		self::mark_meta_upgraded( $option );
+
+		return self::write_checked( self::META_OPTIONS[ $option ], self::new_meta( $option, $value, $source ) )
+			&& self::write_checked( $option, $value );
+	}
+
+	/**
+	 * Writes one of the export options and reads it back from the database.
+	 * update_option() reports false for an unchanged value, and can miss a
+	 * row another request deleted meanwhile.
+	 *
+	 * @param string $option Option name.
+	 * @param mixed  $value  Value to store.
+	 * @return bool Whether the option now holds the value.
+	 */
+	private static function write_checked( $option, $value ) {
+		self::clear_option_cache( $option );
+		self::write_option( $option, $value );
+		self::clear_option_cache( $option );
+		return get_option( $option ) === $value;
+	}
+
+	/**
+	 * Drops an option from the object cache, so the next read goes to the
+	 * database.
+	 *
+	 * @param string $option Option name.
+	 */
+	private static function clear_option_cache( $option ) {
+		wp_cache_delete( $option, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+	}
+
+	/**
+	 * Whether a credential type is past its one-time metadata upgrade.
+	 *
+	 * @param string $option The credential's option.
+	 * @return bool
+	 */
+	private static function meta_upgraded( $option ) {
+		$upgraded = get_option( self::META_UPGRADED_OPTION, array() );
+		return is_array( $upgraded ) && in_array( $option, $upgraded, true );
+	}
+
+	/**
+	 * Records that a credential type is past its one-time metadata upgrade.
+	 *
+	 * @param string $option The credential's option.
+	 */
+	private static function mark_meta_upgraded( $option ) {
+		if ( self::meta_upgraded( $option ) ) {
+			return;
+		}
+
+		$upgraded   = get_option( self::META_UPGRADED_OPTION, array() );
+		$upgraded   = is_array( $upgraded ) ? $upgraded : array();
+		$upgraded[] = $option;
+		self::write_option( self::META_UPGRADED_OPTION, $upgraded );
 	}
 
 	/**
@@ -511,24 +592,74 @@ class Exporter {
 	}
 
 	/**
-	 * A credential's metadata. A credential stored before metadata was kept,
-	 * or whose metadata is for another value, gets metadata starting its
-	 * clock now, so an upgrade doesn't cut off a running migration.
+	 * A credential's metadata, or null when it has none of its own.
+	 *
+	 * A credential stored before #47 has none. The first such credential of
+	 * each type gets metadata starting its clock now, so the upgrade doesn't
+	 * cut off a running migration. Only once: after that, or once a
+	 * credential of the type was stored, missing or mismatched metadata
+	 * means expired, so deleting the metadata can't keep a credential alive.
 	 *
 	 * @param string $option The credential's option.
 	 * @param string $value  The credential.
-	 * @return array
+	 * @return array|null
 	 */
 	private static function credential_meta( $option, $value ) {
-		$meta = get_option( self::META_OPTIONS[ $option ] );
-		if ( is_array( $meta ) && isset( $meta['key_id'], $meta['stored_at'] ) && self::credential_id( $option, $value ) === $meta['key_id'] ) {
+		$meta_option = self::META_OPTIONS[ $option ];
+		$meta        = get_option( $meta_option );
+		if ( self::meta_matches( $meta, $option, $value ) ) {
 			return $meta;
+		}
+
+		if ( false !== $meta || self::meta_upgraded( $option ) ) {
+			return null;
 		}
 
 		$meta            = self::new_meta( $option, $value, self::PUBLIC_KEY_OPTION === $option ? self::legacy_source() : '' );
 		$meta['user_id'] = 0;
-		self::write_option( self::META_OPTIONS[ $option ], $meta );
+		if ( ! self::add_option_if_missing( $meta_option, $meta ) ) {
+			// Written meanwhile, by a store or another request upgrading it.
+			$meta = get_option( $meta_option );
+			return self::meta_matches( $meta, $option, $value ) ? $meta : null;
+		}
+		self::mark_meta_upgraded( $option );
 		return $meta;
+	}
+
+	/**
+	 * Whether metadata is a credential's own.
+	 *
+	 * @param mixed  $meta   The metadata option's value.
+	 * @param string $option The credential's option.
+	 * @param string $value  The credential.
+	 * @return bool
+	 */
+	private static function meta_matches( $meta, $option, $value ) {
+		return is_array( $meta ) && isset( $meta['key_id'], $meta['stored_at'] ) && self::credential_id( $option, $value ) === $meta['key_id'];
+	}
+
+	/**
+	 * Adds an option only while no row holds it. add_option() would
+	 * overwrite a row added since its read.
+	 *
+	 * @param string $option Option name.
+	 * @param mixed  $value  Value to store.
+	 * @return bool Whether the row was added.
+	 */
+	private static function add_option_if_missing( $option, $value ) {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- add_option() can't refuse an existing row.
+		$added = $wpdb->query(
+			$wpdb->prepare(
+				"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+				$option,
+				maybe_serialize( $value )
+			)
+		);
+		self::clear_option_cache( $option );
+
+		return (bool) $added;
 	}
 
 	/**
@@ -594,18 +725,20 @@ class Exporter {
 	 * not usable throws PublicKeyServer's InvalidArgumentException.
 	 *
 	 * @param string $pasted_key The sanitized pasted key text.
-	 * @return bool True when the key was stored, false when it was already enrolled.
+	 * @return bool True when the key is new, false when it was already enrolled.
 	 * @throws Credential_Storage_Exception When the key could not be stored.
 	 */
 	public static function enroll_public_key( $pasted_key ): bool {
 		$public_key = PublicKeyServer::assert_valid_public_key( $pasted_key );
+		$unchanged  = self::stored_public_key() === $public_key;
 
-		if ( self::stored_public_key() === $public_key ) {
-			return false;
-		}
-
+		// Stored even when unchanged, which restarts its clock.
 		if ( ! self::store_public_key( $public_key, 'pasted' ) ) {
 			throw new Credential_Storage_Exception( 'The public key could not be stored.' );
+		}
+
+		if ( $unchanged ) {
+			return false;
 		}
 
 		self::record_event(
@@ -667,16 +800,24 @@ class Exporter {
 		}
 
 		$meta = self::credential_meta( $option, $value );
-		if ( time() < max( (int) $meta['stored_at'], (int) ( $meta['last_used_at'] ?? 0 ) ) + self::UNUSED_TTL ) {
+		if ( null === $meta ) {
+			// The metadata row, if any, isn't this credential's: leave it be.
+			$expired = self::delete_option_if( $option, $value );
+		} elseif ( time() < max( (int) $meta['stored_at'], (int) ( $meta['last_used_at'] ?? 0 ) ) + self::UNUSED_TTL ) {
 			return $value;
+		} else {
+			// Metadata first: every store rewrites it, so a store since the
+			// read makes this miss and the credential stays.
+			$expired = self::delete_option_if( self::META_OPTIONS[ $option ], maybe_serialize( $meta ) )
+				&& self::delete_option_if( $option, $value );
 		}
 
-		if ( ! self::delete_option_if( $option, $value ) ) {
-			// Another request replaced it since the read: the new one is fresh.
+		if ( ! $expired ) {
+			// Another request stored or removed it since the read.
+			self::clear_option_cache( $option );
 			$value = get_option( $option, '' );
 			return is_string( $value ) ? $value : '';
 		}
-		self::delete_option_if( self::META_OPTIONS[ $option ], maybe_serialize( $meta ) );
 
 		if ( self::PUBLIC_KEY_OPTION === $option ) {
 			update_option( self::PUBLIC_KEY_EXPIRED_OPTION, time(), false );
@@ -684,8 +825,8 @@ class Exporter {
 		self::record_event(
 			self::PUBLIC_KEY_OPTION === $option ? 'public_key_expired' : 'secret_expired',
 			array(
-				'key_id'       => $meta['key_id'],
-				'stored_at'    => (int) $meta['stored_at'],
+				'key_id'       => self::credential_id( $option, $value ),
+				'stored_at'    => (int) ( $meta['stored_at'] ?? 0 ),
 				'last_used_at' => (int) ( $meta['last_used_at'] ?? 0 ),
 			)
 		);
@@ -711,8 +852,7 @@ class Exporter {
 				'option_value' => $value,
 			)
 		);
-		wp_cache_delete( $option, 'options' );
-		wp_cache_delete( 'alloptions', 'options' );
+		self::clear_option_cache( $option );
 
 		return (bool) $deleted;
 	}
@@ -721,11 +861,16 @@ class Exporter {
 	 * Records that a credential verified a request, at most once per
 	 * LAST_USE_INTERVAL.
 	 *
+	 * Writes only over the metadata it read, and only when that is the
+	 * verified credential's, so it can't undo a store made meanwhile.
+	 *
 	 * @param string $option The credential's option.
+	 * @param string $key_id The verified credential's id. See credential_id().
 	 */
-	private static function record_use( $option ) {
-		$meta = get_option( self::META_OPTIONS[ $option ] );
-		if ( ! is_array( $meta ) ) {
+	private static function record_use( $option, $key_id ) {
+		$meta_option = self::META_OPTIONS[ $option ];
+		$meta        = get_option( $meta_option );
+		if ( ! is_array( $meta ) || ( $meta['key_id'] ?? null ) !== $key_id ) {
 			return;
 		}
 
@@ -734,8 +879,20 @@ class Exporter {
 			return;
 		}
 
-		$meta['last_used_at'] = $now;
-		self::write_option( self::META_OPTIONS[ $option ], $meta );
+		$used                 = $meta;
+		$used['last_used_at'] = $now;
+
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- update_option() can't make the update conditional.
+		$wpdb->update(
+			$wpdb->options,
+			array( 'option_value' => maybe_serialize( $used ) ),
+			array(
+				'option_name'  => $meta_option,
+				'option_value' => maybe_serialize( $meta ),
+			)
+		);
+		self::clear_option_cache( $meta_option );
 	}
 
 	/**
@@ -765,10 +922,11 @@ class Exporter {
 			return;
 		}
 
-		$state = self::get_state();
+		$state       = self::get_state();
+		$secret      = null;
+		$public_keys = array();
 		if ( $state['has_credential'] ) {
-			$secret      = $state['has_secret'] ? get_option( self::SECRET_OPTION ) : null;
-			$public_keys = array();
+			$secret = $state['has_secret'] ? get_option( self::SECRET_OPTION ) : null;
 			if ( $state['has_public_key'] ) {
 				$public_key = get_option( self::PUBLIC_KEY_OPTION );
 
@@ -788,7 +946,11 @@ class Exporter {
 			return;
 		}
 
-		self::record_use( Utils::key_auth_required() ? self::PUBLIC_KEY_OPTION : self::SECRET_OPTION );
+		if ( Utils::key_auth_required() ) {
+			self::record_use( self::PUBLIC_KEY_OPTION, (string) array_key_first( $public_keys ) );
+		} else {
+			self::record_use( self::SECRET_OPTION, self::credential_id( self::SECRET_OPTION, (string) $secret ) );
+		}
 
 		try {
 			$options = $this->server_options();
