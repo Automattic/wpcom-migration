@@ -274,13 +274,15 @@ class Key_Page {
 			Settings_Page::render_sentence(
 				/* translators: %s: a link reading "WordPress.com". */
 				__( 'Having trouble? Copy the migration key from %s and paste it here.', 'wpcom-migration' ),
-				Settings_Page::wordpress_com_link()
+				Settings_Page::wordpress_com_link(),
+				'Having trouble? Copy the migration key from %s and paste it here.'
 			);
 		} else {
 			Settings_Page::render_sentence(
 				/* translators: %s: a link reading "WordPress.com". */
 				__( 'This is the migration key from WordPress.com. Paste a new one to replace it, then continue on %s.', 'wpcom-migration' ),
-				Settings_Page::wordpress_com_link()
+				Settings_Page::wordpress_com_link(),
+				'This is the migration key from WordPress.com. Paste a new one to replace it, then continue on %s.'
 			);
 			$this->render_source_sentence();
 		}

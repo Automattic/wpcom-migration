@@ -250,15 +250,19 @@ class Connect_Page {
 	 * Renders the login form as one of the screen's buttons. render_terms()
 	 * renders the terms it agrees to.
 	 *
-	 * @param bool $secondary Whether another button is the primary one.
+	 * A connected user connects again through it too, which sends
+	 * WordPress.com the site's current address.
+	 *
+	 * @param bool   $secondary Whether another button is the primary one.
+	 * @param string $label     What it reads, or '' for Connect to WordPress.com.
 	 */
-	public function render_connect_button( $secondary = false ) {
+	public function render_connect_button( $secondary = false, $label = '' ) {
 		?>
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::CONNECT_ACTION ); ?>" />
 			<?php wp_nonce_field( self::CONNECT_ACTION ); ?>
 			<button type="submit" class="wpcom-migration-button<?php echo $secondary ? ' wpcom-migration-button--secondary' : ''; ?>">
-				<?php esc_html_e( 'Connect to WordPress.com', 'wpcom-migration' ); ?>
+				<?php echo esc_html( '' !== $label ? $label : __( 'Connect to WordPress.com', 'wpcom-migration' ) ); ?>
 			</button>
 		</form>
 		<?php

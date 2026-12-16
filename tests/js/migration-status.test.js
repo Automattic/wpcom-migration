@@ -394,3 +394,82 @@ test( 'shows text with < and & as written', async () => {
 	assert.equal( page.list.children[ 0 ].textContent, 'Tom & Jerry <3' );
 	assert.equal( page.bar.attributes[ 'aria-valuetext' ], 'Step 1 of 1: Tom & Jerry <3' );
 } );
+
+test( 'reloads once whether WordPress.com\'s team has the migration changes', async () => {
+	// Handed to the team while the progress screen shows.
+	const handed = load( {
+		config: { ...CONFIG, assisted: false },
+		respond: answer( { state: 'running', message: '', assisted: true, poll_after: 5 } ),
+	} );
+	await handed.tick();
+	assert.equal( handed.reloads, 1 );
+	assert.equal( handed.timers.length, 0 );
+
+	// Done with by the team, in the same state.
+	const done = load( {
+		config: { ...CONFIG, state: 'failed', assisted: true },
+		respond: answer( { state: 'failed', message: '', assisted: false, poll_after: 60 } ),
+	} );
+	await done.tick();
+	assert.equal( done.reloads, 1 );
+	assert.equal( done.timers.length, 0 );
+} );
+
+test( 'on the assisted screen, keeps asking while the team has it', async () => {
+	const page = load( {
+		config: { ...CONFIG, state: 'ready', assisted: true, pollAfter: 60 },
+		respond: answer( { state: 'ready', message: '', assisted: true, poll_after: 60 } ),
+		progress: false,
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 0 );
+	assert.equal( page.timers.length, 1 );
+	assert.equal( page.timers[ 0 ].delay, 60000 );
+} );
+
+test( 'an unknown assisted, or a screen that doesn\'t say, changes nothing', async () => {
+	const unknown = load( {
+		config: { ...CONFIG, assisted: true },
+		respond: answer( { state: null, message: '', assisted: null, poll_after: 120 } ),
+	} );
+	await unknown.tick();
+	assert.equal( unknown.reloads, 0 );
+	assert.equal( unknown.timers.length, 1 );
+
+	const unsaid = load( {
+		config: CONFIG,
+		respond: answer( { state: 'running', message: '', assisted: true, poll_after: 5 } ),
+	} );
+	await unsaid.tick();
+	assert.equal( unsaid.reloads, 0 );
+	assert.equal( unsaid.timers.length, 1 );
+} );
+
+test( 'when WordPress.com has another address for the site, reloads once and stops asking', async () => {
+	for ( const config of [ CONFIG, { ...CONFIG, state: 'none', started: true }, { ...CONFIG, assisted: true } ] ) {
+		const page = load( {
+			config,
+			respond: answer( {
+				state: null,
+				message: '',
+				started: config.started,
+				assisted: null,
+				source_mismatch: true,
+				poll_after: 120,
+			} ),
+		} );
+		await page.tick();
+		assert.equal( page.reloads, 1 );
+		assert.equal( page.timers.length, 0 );
+		assert.equal( page.fetches.length, 1 );
+	}
+
+	// Only a true bool counts.
+	const page = load( {
+		config: CONFIG,
+		respond: answer( { state: 'running', message: '', source_mismatch: 'yes', poll_after: 5 } ),
+	} );
+	await page.tick();
+	assert.equal( page.reloads, 0 );
+	assert.equal( page.timers.length, 1 );
+} );
