@@ -8,6 +8,8 @@ const RUNNING: MigrationStatus = {
 	state: 'running',
 	message: 'Copying uploads',
 	started: false,
+	assisted: false,
+	source_mismatch: false,
 	steps: [ 'Getting started', 'Preparing WordPress.com', 'Copying your site' ],
 	step: 3,
 	percent: 42,

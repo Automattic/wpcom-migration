@@ -27,6 +27,10 @@ export interface MigrationStatus {
 	state: MigrationState | null;
 	message: string;
 	started: boolean;
+	/** Whether WordPress.com's team has the migration; null when unknown. */
+	assisted: boolean | null;
+	/** Whether WordPress.com has an old address for this site. */
+	source_mismatch: boolean;
 	steps: string[];
 	step: number;
 	percent: number | null;
@@ -37,12 +41,17 @@ export type Screen = 'start' | 'progress' | 'completed' | 'attention' | 'unknown
 
 /**
  * Picks the screen for a status. A start under way shows progress whatever
- * the state.
+ * the state. An assisted migration or an old address has no screen here yet,
+ * so the server screen stays.
  *
  * @param status The route's response.
  * @return The screen.
  */
 export function screenFor( status: MigrationStatus ): Screen {
+	if ( status.assisted === true || status.source_mismatch ) {
+		return 'unknown';
+	}
+
 	if ( status.started || status.state === 'creating_site' || status.state === 'running' ) {
 		return 'progress';
 	}

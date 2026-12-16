@@ -8,6 +8,8 @@ function status( overrides: Partial< MigrationStatus > = {} ): MigrationStatus {
 		state: 'none',
 		message: '',
 		started: false,
+		assisted: false,
+		source_mismatch: false,
 		steps: [],
 		step: 1,
 		percent: null,

@@ -301,6 +301,43 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			wpcom_migration_e2e_expect_not_started( $step );
 			break;
 
+		case 'route-explained':
+			// The form's notices, links and codes included, as plain text.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_answer(
+				403,
+				array(
+					'code'    => 'preview_site_limit_reached',
+					'message' => 'No.',
+					'data'    => array( 'status' => 403 ),
+				)
+			);
+			$data = wpcom_migration_e2e_expect_start_answer( 'refused', 'preview_site_limit_reached', $step );
+			wpcom_migration_e2e_expect_equals( 'WordPress.com can\'t create another preview site for your account. Confirm your email address, or keep or delete one of your preview sites on WordPress.com, then try again.', $data['message'], $step );
+
+			wpcom_migration_e2e_answer(
+				403,
+				array(
+					'code'    => 'preview_site_unavailable',
+					'message' => 'No.',
+					'data'    => array( 'status' => 403 ),
+				)
+			);
+			$data = wpcom_migration_e2e_expect_start_answer( 'refused', 'preview_site_unavailable', $step );
+			wpcom_migration_e2e_expect_equals( 'WordPress.com can\'t create a preview site for this account. You can still migrate by copying over the migration key: Add Migration Key. For help, contact WordPress.com support with this code: preview_site_unavailable.', $data['message'], $step );
+
+			update_option( 'wpcom_migration_e2e_start_response', 'fail' );
+			$data = wpcom_migration_e2e_expect_start_answer( 'failed', 'wpcom_timeout', $step );
+			wpcom_migration_e2e_expect_equals( 'WordPress.com didn\'t answer in time, so your migration may still be starting. Reload this page in a moment to see. If it hasn\'t started, it\'s safe to try again. Error code: wpcom_timeout.', $data['message'], $step );
+			wpcom_migration_e2e_expect_not_started( $step );
+
+			foreach ( array( 'wpcom_timeout', 'migration_plugin_start_in_progress', 'site_migration_already_in_progress' ) as $code ) {
+				wpcom_migration_e2e_expect_equals( 'warning', Migration_Start::notice( 'failed', $code )['type'], $step );
+			}
+			wpcom_migration_e2e_expect_equals( 'error', Migration_Start::notice( 'refused', 'preview_site_limit_reached' )['type'], $step );
+			break;
+
 		case 'route-started':
 			// Leaves the start under way for the steps after this one.
 			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
