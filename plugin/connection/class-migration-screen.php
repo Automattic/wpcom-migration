@@ -11,9 +11,9 @@ namespace Automattic\WPCOM_Migration;
 use Automattic\WPCOM_Migration\Reprint\Access;
 
 /**
- * Loads the registration @wordpress/build generates into build/, and, where
- * is_active() says so, enqueues the script that draws the screen, with the
- * status route's answer preloaded.
+ * Loads the registration @wordpress/build generates into build/ when the
+ * screen may use it, and, where is_active() says so, enqueues the script
+ * that draws the screen, with the status route's answer preloaded.
  *
  * The server still renders the screen, inside the container the script
  * draws into: the script replaces it once it has the status, and anyone
@@ -52,22 +52,55 @@ class Migration_Screen {
 	const REGISTER_FUNCTION = 'wpcom_migration_register_package_scripts';
 
 	/**
-	 * Loads the generated registration, in a plugin built with it. Runs as
-	 * the plugin loads, so its wp_default_scripts callback registers the
-	 * script along with WordPress's own; if something already set up the
-	 * scripts, registers it now.
+	 * The oldest WordPress the generated registration runs on: the first to
+	 * register react-jsx-runtime, which the script needs. Older ones never
+	 * load the generated code, which calls APIs they may not have.
+	 *
+	 * @var string
 	 */
-	public static function init() {
+	const MIN_WP_VERSION = '6.6';
+
+	/**
+	 * Loads the generated registration and registers the script, once, when
+	 * the screen may use it: in a plugin built with it, on WordPress
+	 * MIN_WP_VERSION or newer, with the start switched on. Not as the plugin
+	 * loads: then every request would run it, on any WordPress, and the
+	 * start's filter may not be added yet; a theme or a later plugin adds
+	 * it. By the time the screen asks, they have.
+	 *
+	 * @return bool Whether the script is registered.
+	 */
+	private static function register() {
+		if ( ! Migration_Start::is_enabled() || ! self::is_wp_supported() ) {
+			return false;
+		}
+
 		$build = dirname( __DIR__ ) . '/build/build.php';
 		if ( ! file_exists( $build ) ) {
-			return;
+			return false;
 		}
 
+		// Adds the generated wp_default_scripts callback, which registers
+		// the script when the scripts are set up. They usually are by now,
+		// so this registers it itself.
 		require_once $build;
 
-		if ( did_action( 'wp_default_scripts' ) && function_exists( self::REGISTER_FUNCTION ) ) {
-			call_user_func( self::REGISTER_FUNCTION, wp_scripts() );
+		$scripts = wp_scripts();
+		if ( ! $scripts->query( self::SCRIPT_HANDLE, 'registered' ) && function_exists( self::REGISTER_FUNCTION ) ) {
+			call_user_func( self::REGISTER_FUNCTION, $scripts );
 		}
+
+		return (bool) $scripts->query( self::SCRIPT_HANDLE, 'registered' );
+	}
+
+	/**
+	 * Whether this WordPress is MIN_WP_VERSION or newer.
+	 * is_wp_version_compatible() came in 5.2, long before it.
+	 *
+	 * @return bool
+	 */
+	private static function is_wp_supported() {
+		return function_exists( 'is_wp_version_compatible' ) && is_wp_version_compatible( self::MIN_WP_VERSION );
 	}
 
 	/**
@@ -97,18 +130,19 @@ class Migration_Screen {
 	}
 
 	/**
-	 * Whether the script is registered, and so is every script it needs.
-	 * WordPress prints no script with a dependency it doesn't have: before
-	 * 6.6, which registers react-jsx-runtime, the screen would stay as the
-	 * server drew it, so the server keeps drawing it alone.
+	 * Whether the script is registered, which register() sees to, and so is
+	 * every script it needs. WordPress prints no script with a dependency it
+	 * doesn't have, and the screen would stay as the server drew it, so the
+	 * server keeps drawing it alone.
 	 *
 	 * @return bool
 	 */
 	public static function can_load() {
-		$script = wp_scripts()->query( self::SCRIPT_HANDLE, 'registered' );
-		if ( ! $script ) {
+		if ( ! self::register() ) {
 			return false;
 		}
+
+		$script = wp_scripts()->query( self::SCRIPT_HANDLE, 'registered' );
 
 		foreach ( $script->deps as $dependency ) {
 			if ( ! wp_script_is( $dependency, 'registered' ) ) {
@@ -143,7 +177,10 @@ class Migration_Screen {
 		);
 		wp_add_inline_script(
 			'wp-api-fetch',
-			sprintf( 'wp.apiFetch.use( wp.apiFetch.createPreloadingMiddleware( %s ) );', wp_json_encode( $preload ) ),
+			// < > and & as \u escapes, and slashes escaped: nothing in
+			// WordPress.com's message can close the script tag, open a
+			// comment or read as markup.
+			sprintf( 'wp.apiFetch.use( wp.apiFetch.createPreloadingMiddleware( %s ) );', wp_json_encode( $preload, JSON_HEX_TAG | JSON_HEX_AMP ) ),
 			'after'
 		);
 	}

@@ -67,6 +67,18 @@
 		},
 		{
 			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'route-app-password' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'route-no-cookie' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'route-other-cookie' );"
+		},
+		{
+			"step": "runPHP",
 			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'route-not-connected' );"
 		},
 		{
@@ -83,11 +95,31 @@
 		},
 		{
 			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'lock-held' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'lock-held-form' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'lock-held-form-check' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'lock-stale' );"
+		},
+		{
+			"step": "runPHP",
 			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'route-started' );"
 		},
 		{
 			"step": "runPHP",
 			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'route-again' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'lock-forgotten-on-deactivation' );"
 		}
 	]
 }

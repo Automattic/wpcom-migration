@@ -7,15 +7,18 @@
 
 namespace Automattic\WPCOM_Migration;
 
+use Automattic\Jetpack\Connection\Rest_Authentication;
 use Automattic\WPCOM_Migration\Reprint\REST_Controller;
 use WP_REST_Response;
 use WP_REST_Server;
 
 /**
  * POST wpcom-migration/v1/migration/start: the Migrate button's form handler
- * as a REST route. Who may call it, and what it does, are the form
- * handler's: Migration_Start::attempt() does the work, and the route answers
- * with the result instead of redirecting.
+ * as a REST route, for the screen drawn in the browser. What it does is the
+ * form handler's: Migration_Start::attempt() does the work, and the route
+ * answers with the result instead of redirecting. Who may call it matches
+ * the form handler too: someone who may migrate the site, in a browser
+ * logged in to this site, with the REST nonce. See permission_check().
  */
 class Migration_Start_Route {
 
@@ -28,8 +31,7 @@ class Migration_Start_Route {
 
 	/**
 	 * Registers the route while the start is switched on, as the status
-	 * route is. Someone who may migrate the site, with the REST nonce; see
-	 * REST_Controller::permission_check().
+	 * route is.
 	 */
 	public static function register_routes() {
 		if ( ! Migration_Start::is_enabled() ) {
@@ -43,17 +45,53 @@ class Migration_Start_Route {
 				array(
 					'methods'             => WP_REST_Server::CREATABLE,
 					'callback'            => array( __CLASS__, 'rest_start' ),
-					'permission_callback' => array( new REST_Controller(), 'permission_check' ),
+					'permission_callback' => array( __CLASS__, 'permission_check' ),
 				),
 			)
 		);
 	}
 
 	/**
+	 * Whether the request may start the migration: someone who may migrate
+	 * the site, with the REST nonce (REST_Controller::permission_check()),
+	 * whom this site's logged-in cookie authenticated. The screen is the
+	 * only caller. Any other way in is refused: an application password,
+	 * a request WordPress.com signed, or anything else that sets the user
+	 * without the cookie, such as a plugin's Basic or token authentication.
+	 *
+	 * The cookie check reads the cookie itself, as core does to log the
+	 * user in, and asks that it names the current user. The nonce, which
+	 * REST_Controller::permission_check() verified for a request that was
+	 * neither signed nor sent an application password, is the current
+	 * user's: together they are core's cookie authentication, as the form
+	 * handler's check_admin_referer() relies on.
+	 *
+	 * @return bool
+	 */
+	public static function permission_check() {
+		if ( ! ( new REST_Controller() )->permission_check() ) {
+			return false;
+		}
+
+		if ( Rest_Authentication::is_signed_with_user_token() || Rest_Authentication::is_signed_with_blog_token() ) {
+			return false;
+		}
+
+		if ( null !== rest_get_authenticated_app_password() ) {
+			return false;
+		}
+
+		$user_id = get_current_user_id();
+		return 0 !== $user_id && wp_validate_auth_cookie( '', 'logged_in' ) === $user_id;
+	}
+
+	/**
 	 * Starts the migration and answers, with a 200 whatever the result:
 	 *
-	 * - result: started, not_connected, not_offered, failed (trying again may
-	 *   help) or refused, as Migration_Start::attempt() gives it.
+	 * - result: started, not_connected, not_offered, already_starting
+	 *   (another start from this site is under way: trying again shortly
+	 *   may help), failed (trying again may help) or refused, as
+	 *   Migration_Start::attempt() gives it.
 	 * - code: WordPress.com's error code for a failure, else ''.
 	 * - message: the notice the form handler's redirect shows, as plain
 	 *   text, never WordPress.com's message. Text, not markup: whatever

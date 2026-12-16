@@ -60,7 +60,9 @@ describe( 'MigrationScreen', () => {
 		expect( shown( container ) ).toBe( 'start' );
 	} );
 
-	it( 'waits on an unknown state', () => {
+	// mount() never draws an unknown state over the server's screen; once
+	// the screen asks again, it can come to one.
+	it( 'waits on an unknown state, once drawn', () => {
 		const { container } = render( <MigrationScreen status={ status( { state: null } ) } /> );
 		expect( shown( container ) ).toBe( 'unknown' );
 		expect( within( container ).getByText( 'Checking on your migration…' ) ).toBeTruthy();

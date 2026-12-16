@@ -34,7 +34,9 @@ composer install \
 # The screen's scripts: @wordpress/build writes client/build/, with the PHP
 # that registers them. client/.npmrc makes npm refuse a Node older than
 # client/package.json's engines asks for, which @wordpress/build needs.
-if ! npm ci --prefix "$CLIENT_DIR" --no-audit --no-fund; then
+# Without install scripts: the build needs none, and none of the packages
+# runs code here before the build does.
+if ! npm ci --prefix "$CLIENT_DIR" --ignore-scripts --no-audit --no-fund; then
     echo "Error: installing client/'s packages failed. The build needs Node $(node -p 'require(process.argv[1]).engines.node' "$CLIENT_DIR/package.json"); this is $(node --version)." >&2
     exit 1
 fi

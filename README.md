@@ -21,7 +21,7 @@ composer install      # PHPCS, WPCS
 bin/build.sh
 ```
 
-The build writes `build/wpcom-migration/` and `build/wpcom-migration.zip`. It builds `client/` into the plugin's `build/` directory, which only the built plugin has: nothing generated is committed. `composer test:client` type-checks `client/` and runs its tests, once `npm ci --prefix client` has installed its packages. The plugin itself runs on PHP 7.4 or newer, the floor of the Jetpack packages it uses. To activate a source checkout without building, run `composer install --no-dev --working-dir=plugin` first.
+The build writes `build/wpcom-migration/` and `build/wpcom-migration.zip`. It builds `client/` into the plugin's `build/` directory, which only the built plugin has: nothing generated is committed. `composer test:client` type-checks `client/` and runs its tests, once `npm ci --prefix client --ignore-scripts` has installed its packages. The plugin itself runs on PHP 7.4 or newer, the floor of the Jetpack packages it uses. To activate a source checkout without building, run `composer install --no-dev --working-dir=plugin` first.
 
 ## How a migration works
 

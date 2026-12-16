@@ -29,9 +29,9 @@
 		"@types/react": "19.3.4",
 		"@wordpress/browserslist-config": "7.4.1",
 		"@wordpress/build": "0.30.1",
-		"browserslist": "^4.24.0",
+		"browserslist": "4.29.6",
 		"jsdom": "31.3.0",
-		"typescript": "^5.9.0",
+		"typescript": "5.9.3",
 		"vitest": "5.1.2"
 	},
 	"wpPlugin": {

@@ -9,7 +9,6 @@
 use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Connection;
 use Automattic\WPCOM_Migration\Continue_Url;
-use Automattic\WPCOM_Migration\Migration_Screen;
 use Automattic\WPCOM_Migration\Migration_Start;
 use Automattic\WPCOM_Migration\Migration_Start_Route;
 use Automattic\WPCOM_Migration\Migration_Status;
@@ -49,16 +48,12 @@ Migration_Status::init();
 // The screen drawn in the browser starts the migration through this route.
 Migration_Start_Route::init();
 
-// Registers the script that draws the screen in the browser, in a plugin
-// built with it. Off unless wpcom_migration_async_screen turns it on.
-Migration_Screen::init();
-
 // Leaving the plugin leaves the connection, and forgets every user's stored
 // status and any destinations earlier versions stored. Not
 // register_deactivation_hook(): on a network this reads the list of sites, so
 // it runs at priority 5, before the exporter's hook at 10 empties the list.
 add_action( 'deactivate_' . plugin_basename( $wpcom_migration_plugin_file ), array( Connection::class, 'leave' ), 5 );
-add_action( 'deactivate_' . plugin_basename( $wpcom_migration_plugin_file ), array( Migration_Start::class, 'forget' ) );
+add_action( 'deactivate_' . plugin_basename( $wpcom_migration_plugin_file ), array( Migration_Start::class, 'deactivate' ) );
 
 if ( is_admin() ) {
 	$wpcom_migration_settings_page = wpcom_migration_settings_page();
