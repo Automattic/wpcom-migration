@@ -232,8 +232,9 @@ class Connection {
 
 	/**
 	 * Leaves WordPress.com on deactivation: disconnects and forgets every
-	 * user's stored destination, on the current site and, on a network
-	 * deactivation, on every site on the network's list.
+	 * user's stored status and any destinations earlier versions stored, on
+	 * the current site and, on a network deactivation, on every site on the
+	 * network's list.
 	 *
 	 * Must run before Exporter::discard_credentials() empties the list.
 	 *
@@ -249,8 +250,8 @@ class Connection {
 	}
 
 	/**
-	 * Disconnects the current site and forgets its stored destinations and
-	 * statuses.
+	 * Disconnects the current site and forgets its stored statuses and any
+	 * destinations earlier versions stored.
 	 */
 	public static function leave_site() {
 		self::disconnect();
@@ -260,9 +261,10 @@ class Connection {
 
 	/**
 	 * Disconnects the site from WordPress.com unless another plugin, such as
-	 * Jetpack, uses the connection, and forgets the stored destination URL
-	 * and status.
-	 * The migration key stays: only deactivating the plugin discards it.
+	 * Jetpack, uses the connection, and forgets the current user's
+	 * destination and stored status. The destination isn't stored now; this
+	 * drops this request's answer and any earlier versions stored. The
+	 * migration key stays: only deactivating the plugin discards it.
 	 */
 	public static function disconnect() {
 		$was_connected = self::is_site_connected();

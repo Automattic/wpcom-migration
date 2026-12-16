@@ -532,8 +532,8 @@ function wpcom_migration_e2e_connection_step( $step ) {
 			$last = get_option( 'wpcom_migration_e2e_destination_last' );
 			wpcom_migration_e2e_expect_contains( $last['url'], '?source_url=' . rawurlencode( home_url() ) . '&', $step );
 			wpcom_migration_e2e_expect_contains( $last['url'], '&signature=', $step );
-			if ( Continue_Url::TIMEOUT !== $last['timeout'] || 0 !== $last['redirection'] ) {
-				throw new RuntimeException( "Step '$step': expected a " . Continue_Url::TIMEOUT . 's timeout and no redirects: ' . wp_json_encode( $last ) );
+			if ( 10 !== $last['timeout'] || 0 !== $last['redirection'] ) {
+				throw new RuntimeException( "Step '$step': expected a 10s timeout and no redirects: " . wp_json_encode( $last ) );
 			}
 
 			// The connected user asks.

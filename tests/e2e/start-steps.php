@@ -1092,28 +1092,40 @@ function wpcom_migration_e2e_start_step( $step ) {
 					throw new RuntimeException( "Step '$step': poll_after " . wp_json_encode( $case[0] ) . " should keep the status for {$case[1]}s, not {$ttl}s." );
 				}
 			}
+			// A failed fetch isn't kept: the next request asks again.
 			wpcom_migration_e2e_status( 'fail' );
 			Migration_Status::current();
-			$ttl = (int) get_option( '_transient_timeout_' . Migration_Status::transient() ) - time();
-			if ( abs( $ttl - Migration_Status::RETRY_AFTER ) > 2 ) {
-				throw new RuntimeException( "Step '$step': an unknown status should be kept for RETRY_AFTER, not {$ttl}s." );
+			if ( false !== get_transient( Migration_Status::transient() ) ) {
+				throw new RuntimeException( "Step '$step': an unknown status should not be kept." );
 			}
 			break;
 
 		case 'status-unknown':
 			// No answer isn't no migration: nothing is shown or offered on
-			// the strength of it, and it asks again only after a while.
+			// the strength of it. Nothing is kept, so the next request asks
+			// again and a WordPress.com answering again offers the start.
 			wpcom_migration_e2e_destination( null );
 			wpcom_migration_e2e_status( 'fail' );
 			$html = wpcom_migration_e2e_render_start_screen();
 			wpcom_migration_e2e_expect_not_contains( $html, 'Your migration is under way.', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
 			wpcom_migration_e2e_expect_contains( $html, 'set up your new site on WordPress.com first', $step );
-			$stored = get_transient( Migration_Status::transient() );
-			if ( ! is_array( $stored ) || null !== $stored['status'] ) {
-				throw new RuntimeException( "Step '$step': an unknown status should be kept as unknown: " . wp_json_encode( $stored ) );
+			if ( false !== get_transient( Migration_Status::transient() ) ) {
+				throw new RuntimeException( "Step '$step': an unknown status should not be kept." );
 			}
 			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+
+			// The next request asks again, and so it does for a failure that
+			// versions from before #40 kept.
+			set_transient( Migration_Status::transient(), array( 'status' => null ), MINUTE_IN_SECONDS );
+			delete_option( 'wpcom_migration_e2e_status_response' );
+			$memo = new ReflectionProperty( Migration_Status::class, 'statuses' );
+			$memo->setAccessible( true );
+			$memo->setValue( null, array() );
+			if ( ! Migration_Status::reports_none() ) {
+				throw new RuntimeException( "Step '$step': the next request should ask again and get an answer." );
+			}
+			wpcom_migration_e2e_expect_requests( 'status', 2, $step );
 
 			foreach ( array( '<html>Bad gateway</html>', '{"state":"exploded"}', '{"progress":{"message":"x"}}' ) as $body ) {
 				wpcom_migration_e2e_status( $body );
@@ -1133,6 +1145,10 @@ function wpcom_migration_e2e_start_step( $step ) {
 
 		case 'assert-status-unknown':
 			wpcom_migration_e2e_expect_turned_away( $step );
+			// The status is asked first; without it, where the migration goes
+			// isn't asked, so a slow WordPress.com costs one wait, not two.
+			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+			wpcom_migration_e2e_expect_requests( 'destination', 0, $step );
 			wpcom_migration_e2e_status( null );
 			break;
 
@@ -1145,7 +1161,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 			$status = Migration_Status::current();
 			Jetpack_Options::update_option( 'fallback_no_verify_ssl_certs', 0 );
 			$last = get_option( 'wpcom_migration_e2e_status_last' );
-			if ( 'running' !== $status['state'] || 'GET' !== $last['method'] || true !== $last['sslverify'] || 0 !== $last['redirection'] || Migration_Status::TIMEOUT !== $last['timeout'] ) {
+			if ( 'running' !== $status['state'] || 'GET' !== $last['method'] || true !== $last['sslverify'] || 0 !== $last['redirection'] || 10 !== $last['timeout'] ) {
 				throw new RuntimeException( "Step '$step': unexpected request: " . wp_json_encode( $last ) );
 			}
 			if ( false === strpos( $last['url'], 'source_url=' . rawurlencode( rawurlencode( home_url() ) ) ) && false === strpos( $last['url'], 'source_url=' . rawurlencode( home_url() ) ) ) {
@@ -1349,8 +1365,8 @@ function wpcom_migration_e2e_render_start_screen() {
 }
 
 /**
- * Sets what the destination lookup answers, and forgets the stored answer so
- * the next check asks.
+ * Sets what the destination lookup answers, and resets the per-request memo
+ * (and the stored status) so the next check asks.
  *
  * @param string|null $body A raw body, "fail" for no answer, or null for the
  *                          mock's default: no site waiting.
@@ -1494,7 +1510,7 @@ function wpcom_migration_e2e_post_start( $method = 'POST' ) {
 
 	delete_option( 'wpcom_migration_e2e_last_redirect' );
 	delete_option( 'wpcom_migration_e2e_died' );
-	foreach ( array( 'start', 'active_plugins', 'status' ) as $endpoint ) {
+	foreach ( array( 'start', 'active_plugins', 'status', 'destination' ) as $endpoint ) {
 		update_option( 'wpcom_migration_e2e_' . $endpoint . '_requests', 0 );
 		delete_option( 'wpcom_migration_e2e_' . $endpoint . '_last' );
 	}

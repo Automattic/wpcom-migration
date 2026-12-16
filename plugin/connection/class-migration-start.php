@@ -108,10 +108,11 @@ class Migration_Start {
 	 * Whether the current user may start the migration here: the start is on,
 	 * the host verifies keys and certificates, they are connected, no start
 	 * from this site is under way, no migration key is stored, WordPress.com
-	 * answered that no site of theirs is waiting, and it answered that no
-	 * migration of this site is under way, waiting for them or completed. No
+	 * answered that no migration of this site is under way, waiting for them
+	 * or completed, and it answered that no site of theirs is waiting. No
 	 * answer is not that answer: a completed migration started again would
-	 * make a second site.
+	 * make a second site. It asks for the status first, and where the
+	 * migration goes only when the status reports none.
 	 *
 	 * A stored key belongs to a site set up on WordPress.com, pasted here or
 	 * installed by WordPress.com, and so does a site WordPress.com names; the
@@ -129,8 +130,8 @@ class Migration_Start {
 			&& Connection::is_user_connected()
 			&& ! self::is_started()
 			&& '' === Key_Page::stored_key()
-			&& Continue_Url::is_unmatched()
-			&& Migration_Status::reports_none();
+			&& Migration_Status::reports_none()
+			&& Continue_Url::is_unmatched();
 	}
 
 	/**
@@ -212,8 +213,12 @@ class Migration_Start {
 			self::redirect_with_notice( 'not_connected' );
 		}
 
-		// Ask WordPress.com afresh: the screen's answers may be a minute old,
-		// and the user may have set up a site there since.
+		// Ask WordPress.com afresh: the stored status may be a minute old, and
+		// the user may have set up a site there since. Where the migration
+		// goes isn't stored; forgetting it drops this request's answer.
+		// can_start() asks for the status first, and where the migration goes
+		// only when the status reports none, so a slow or failed status
+		// doesn't add a second wait.
 		Continue_Url::forget();
 		Migration_Status::forget();
 
@@ -226,7 +231,8 @@ class Migration_Start {
 		$started = self::start();
 
 		// WordPress.com now names the new site, or still the one it had, and
-		// reports its migration.
+		// reports its migration: drop this request's answers and the stored
+		// status.
 		Continue_Url::forget();
 		Migration_Status::forget();
 

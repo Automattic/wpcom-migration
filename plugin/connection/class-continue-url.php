@@ -116,10 +116,9 @@ class Continue_Url {
 
 	/**
 	 * Deletes every user's answer that earlier versions stored, and the
-	 * legacy site-wide one. Runs
-	 * on deactivation, which removing the plugin always comes after. With a
-	 * persistent object cache the transients aren't in the database; they run
-	 * out with their ttl.
+	 * legacy site-wide one. Runs on deactivation, which removing the plugin
+	 * always comes after. With a persistent object cache the transients aren't
+	 * in the database; they run out with their ttl.
 	 */
 	public static function forget_all() {
 		global $wpdb;
