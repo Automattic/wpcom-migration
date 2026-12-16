@@ -425,7 +425,8 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_contains( $html, 'We&#8217;ll email you when your site is ready to preview.</p>', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'Continue on WordPress.com', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
-			wpcom_migration_e2e_expect_not_contains( $html, 'Migration Key', $step );
+			// The key is only a quiet link; see status-key-link.
+			wpcom_migration_e2e_expect_not_contains( $html, 'wpcom-migration-button--secondary', $step );
 			wpcom_migration_e2e_expect_primary_count( $html, 0, $step );
 			break;
 
@@ -672,6 +673,126 @@ function wpcom_migration_e2e_start_step( $step ) {
 			if ( 2 !== $data['step'] || 42 !== $data['percent'] ) {
 				throw new RuntimeException( "Step '$step': the route should answer the bar's step and percent: " . wp_json_encode( $data ) );
 			}
+			break;
+
+		case 'status-key-link':
+			// A start from here not yet running links quietly to the key: the
+			// way on if WordPress.com can't install it. Once the new site is
+			// prepared or copied, it doesn't.
+			$link = '<a class="wpcom-migration-text-link" href="' . esc_url( Key_Page::page_url() ) . '">Add Migration Key</a>';
+			wpcom_migration_e2e_mark_started();
+			$shown = array(
+				'nothing reported' => null,
+				'unknown'          => 'fail',
+				'set up'           => array(
+					'state' => 'ready',
+					'site'  => array( 'blog_id' => WPCOM_MIGRATION_E2E_BLOG_ID_STARTED ),
+				),
+			);
+			foreach ( $shown as $case => $body ) {
+				wpcom_migration_e2e_status( $body );
+				$html = wpcom_migration_e2e_render_start_screen();
+				wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_PROGRESS, "$step ($case)" );
+				wpcom_migration_e2e_expect_contains( $html, $link, "$step ($case)" );
+				wpcom_migration_e2e_expect_not_contains( $html, 'wpcom-migration-button--secondary', "$step ($case)" );
+				wpcom_migration_e2e_expect_primary_count( $html, 0, "$step ($case)" );
+			}
+			foreach ( array( 'creating_site', 'running' ) as $state ) {
+				wpcom_migration_e2e_status(
+					array(
+						'state' => $state,
+						'site'  => array( 'blog_id' => WPCOM_MIGRATION_E2E_BLOG_ID_STARTED ),
+					)
+				);
+				$html = wpcom_migration_e2e_render_start_screen();
+				wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_PROGRESS, "$step ($state)" );
+				wpcom_migration_e2e_expect_not_contains( $html, 'Migration Key', "$step ($state)" );
+			}
+			Migration_Start::forget();
+			wpcom_migration_e2e_status( null );
+			break;
+
+		case 'status-plain-text':
+			// Text is kept as written, tags stripped, and escaped only where
+			// it's printed: the screen and the route agree, and the script
+			// shows the route's text as it is.
+			wpcom_migration_e2e_status(
+				array(
+					'state'    => 'running',
+					'progress' => array(
+						'message' => "Copying 1 < 2 &\n \"Tom & Jerry's\" <script>alert(1)</script><img src=x onerror=alert(2)>media",
+						'step'    => 1,
+						'steps'   => array(
+							array( 'label' => 'Fish & <b>chips</b> < 3' ),
+							array( 'label' => 'B' ),
+						),
+					),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'aria-live="polite">Copying 1 &lt; 2 &amp; &quot;Tom &amp; Jerry&#039;s&quot; media</p>', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'aria-current="step">Fish &amp; chips &lt; 3</li>', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'aria-valuetext="Step 1 of 2: Fish &amp; chips &lt; 3"', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'alert(', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'onerror', $step );
+			$data = wpcom_migration_e2e_status_route( true )->get_data();
+			if ( 'Copying 1 < 2 & "Tom & Jerry\'s" media' !== $data['message'] || array( 'Fish & chips < 3', 'B' ) !== $data['steps'] ) {
+				throw new RuntimeException( "Step '$step': the route should answer plain text: " . wp_json_encode( $data ) );
+			}
+
+			// Long text is cut short, with an ellipsis, by characters.
+			wpcom_migration_e2e_status(
+				array(
+					'state'    => 'running',
+					'progress' => array(
+						'message' => str_repeat( 'é', Migration_Status::MAX_MESSAGE_LENGTH + 50 ),
+						'step'    => 1,
+						'steps'   => array( array( 'label' => str_repeat( 'ü', Migration_Status::MAX_LABEL_LENGTH + 50 ) ) ),
+					),
+				)
+			);
+			$data    = wpcom_migration_e2e_status_route( true )->get_data();
+			$message = str_repeat( 'é', Migration_Status::MAX_MESSAGE_LENGTH - 1 ) . "\u{2026}";
+			$label   = str_repeat( 'ü', Migration_Status::MAX_LABEL_LENGTH - 1 ) . "\u{2026}";
+			if ( $message !== $data['message'] || array( $label ) !== $data['steps'] ) {
+				throw new RuntimeException( "Step '$step': long text should be cut short: " . wp_json_encode( $data ) );
+			}
+			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), '>' . $label . '</li>', $step );
+			wpcom_migration_e2e_status( null );
+			break;
+
+		case 'status-bad-translation':
+			// A translation of the bar's text with placeholders it has no
+			// values for gives way to the untranslated text, rather than
+			// breaking the screen. A sound one is used.
+			$translations = array(
+				'Step %1$d of %2$d: %3$s' => 'Schritt %4$s: %3$s',
+				'%1$d%% · %2$s'           => '%1$s%% %s',
+			);
+			$translate    = static function ( $translation, $text, $domain ) use ( &$translations ) {
+				return 'wpcom-migration' === $domain && isset( $translations[ $text ] ) ? $translations[ $text ] : $translation;
+			};
+			add_filter( 'gettext', $translate, 10, 3 );
+			wpcom_migration_e2e_status(
+				array(
+					'state'    => 'running',
+					'progress' => array( 'percent' => 42 ),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'aria-valuetext="42% · Step 3 of 3: Copying your site"', $step );
+			wpcom_migration_e2e_expect_script( 'running', $step, null );
+			$inline = implode( '', (array) wp_scripts()->get_data( Migration_Status::SCRIPT_HANDLE, 'before' ) );
+			wpcom_migration_e2e_expect_not_contains( $inline, 'Schritt', $step );
+
+			$translations = array(
+				'Step %1$d of %2$d: %3$s' => 'Schritt %1$d von %2$d: %3$s',
+				'%1$d%% · %2$s'           => '%2$s (%1$d %%)',
+			);
+			Migration_Status::forget();
+			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), 'aria-valuetext="Schritt 3 von 3: Copying your site (42 %)"', $step );
+			remove_filter( 'gettext', $translate, 10 );
+			wpcom_migration_e2e_status( null );
 			break;
 
 		case 'status-set-up-elsewhere':

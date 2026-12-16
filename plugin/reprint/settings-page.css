@@ -158,6 +158,8 @@ body {
 	color: var( --wpcom-migration-gray-50 );
 	font-size: 13px;
 	line-height: 20px;
+	/* A long label without spaces wraps rather than widening the screen. */
+	overflow-wrap: anywhere;
 }
 
 .wpcom-migration-steps__step::before {
@@ -211,6 +213,7 @@ body {
 	color: var( --wpcom-migration-gray-50 );
 	font-size: 13px;
 	line-height: 20px;
+	overflow-wrap: anywhere;
 }
 
 /* What stopped the migration, as WordPress.com names it. */
@@ -234,18 +237,23 @@ body {
 	box-shadow: inset 0 0 0 1px var( --wpcom-migration-button-hover-color );
 }
 
-/* Matches WordPress's ExternalLink component, as on WordPress.com. */
-.wpcom-migration-container a.wpcom-migration-external-link {
+/* Matches WordPress's ExternalLink component, as on WordPress.com. A text link
+   within the plugin reads the same, without the arrow. */
+.wpcom-migration-container a.wpcom-migration-external-link,
+.wpcom-migration-container a.wpcom-migration-text-link {
 	color: var( --wpcom-migration-primary-bg );
 	text-decoration: none;
 }
 
 .wpcom-migration-container a.wpcom-migration-external-link:hover,
-.wpcom-migration-container a.wpcom-migration-external-link:active {
+.wpcom-migration-container a.wpcom-migration-external-link:active,
+.wpcom-migration-container a.wpcom-migration-text-link:hover,
+.wpcom-migration-container a.wpcom-migration-text-link:active {
 	color: var( --wpcom-migration-link-hover-color );
 }
 
-.wpcom-migration-external-link__contents {
+.wpcom-migration-external-link__contents,
+.wpcom-migration-container a.wpcom-migration-text-link {
 	text-decoration: underline;
 	text-underline-offset: 0.2em;
 	text-decoration-thickness: from-font;
