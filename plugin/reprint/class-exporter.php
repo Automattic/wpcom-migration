@@ -42,13 +42,62 @@ class Exporter {
 	const PUBLIC_KEY_OPTION = 'wpcom_migration_reprint_public_key';
 
 	/**
-	 * Option holding how the public key got here: 'api' when WordPress.com
-	 * installed it through the REST route, 'pasted' when an administrator
-	 * pasted it into wp-admin.
+	 * Option holding how a key stored before PUBLIC_KEY_META_OPTION existed
+	 * got here: 'api' or 'pasted'.
 	 *
 	 * @var string
 	 */
 	const PUBLIC_KEY_SOURCE_OPTION = 'wpcom_migration_reprint_public_key_source';
+
+	/**
+	 * Option holding the public key's metadata: key_id, source ('api' when
+	 * WordPress.com installed it through the REST route, 'pasted' when an
+	 * administrator pasted it into wp-admin), user_id, stored_at and
+	 * last_used_at.
+	 *
+	 * @var string
+	 */
+	const PUBLIC_KEY_META_OPTION = 'wpcom_migration_reprint_public_key_meta';
+
+	/**
+	 * Option holding the secret's metadata, shaped like the public key's.
+	 *
+	 * @var string
+	 */
+	const SECRET_META_OPTION = 'wpcom_migration_reprint_secret_meta';
+
+	/**
+	 * Option holding when the public key expired, until a key is stored or
+	 * deleted.
+	 *
+	 * @var string
+	 */
+	const PUBLIC_KEY_EXPIRED_OPTION = 'wpcom_migration_reprint_public_key_expired_at';
+
+	/**
+	 * Each credential's metadata option.
+	 *
+	 * @var string[]
+	 */
+	const META_OPTIONS = array(
+		self::SECRET_OPTION     => self::SECRET_META_OPTION,
+		self::PUBLIC_KEY_OPTION => self::PUBLIC_KEY_META_OPTION,
+	);
+
+	/**
+	 * Seconds a credential stays after it was stored or last used.
+	 *
+	 * @var int
+	 */
+	const UNUSED_TTL = 30 * DAY_IN_SECONDS;
+
+	/**
+	 * Minimum seconds between writes of last_used_at. Every export chunk is a
+	 * request.
+	 *
+	 * @var int
+	 */
+	const LAST_USE_INTERVAL = 10 * MINUTE_IN_SECONDS;
 
 	/**
 	 * The options only this class may write.
@@ -58,6 +107,8 @@ class Exporter {
 	const GUARDED_OPTIONS = array(
 		self::SECRET_OPTION,
 		self::PUBLIC_KEY_OPTION,
+		self::SECRET_META_OPTION,
+		self::PUBLIC_KEY_META_OPTION,
 	);
 
 	/**
@@ -275,7 +326,8 @@ class Exporter {
 		 *
 		 * @param string $event   One of export_served, export_refused,
 		 *                        secret_rotated, secret_removed,
-		 *                        public_key_installed, public_key_removed,
+		 *                        secret_expired, public_key_installed,
+		 *                        public_key_removed, public_key_expired,
 		 *                        credentials_discarded.
 		 * @param array  $context Details of the event.
 		 */
@@ -333,6 +385,7 @@ class Exporter {
 			$had_any = delete_option( $option ) || $had_any;
 		}
 		delete_option( self::PUBLIC_KEY_SOURCE_OPTION );
+		delete_option( self::PUBLIC_KEY_EXPIRED_OPTION );
 		foreach ( self::OBSOLETE_OPTIONS as $option ) {
 			delete_option( $option );
 		}
@@ -344,6 +397,7 @@ class Exporter {
 	 */
 	public static function discard_secret() {
 		self::discard_credential( self::SECRET_OPTION, 'secret_removed' );
+		delete_option( self::SECRET_META_OPTION );
 	}
 
 	/**
@@ -351,7 +405,9 @@ class Exporter {
 	 */
 	public static function discard_public_key() {
 		self::discard_credential( self::PUBLIC_KEY_OPTION, 'public_key_removed' );
+		delete_option( self::PUBLIC_KEY_META_OPTION );
 		delete_option( self::PUBLIC_KEY_SOURCE_OPTION );
+		delete_option( self::PUBLIC_KEY_EXPIRED_OPTION );
 	}
 
 	/**
@@ -381,7 +437,12 @@ class Exporter {
 
 		// Read back rather than trust update_option(): it reports false for an
 		// unchanged value.
-		return get_option( self::SECRET_OPTION ) === $secret;
+		if ( get_option( self::SECRET_OPTION ) !== $secret ) {
+			return false;
+		}
+
+		self::write_option( self::SECRET_META_OPTION, self::new_meta( self::SECRET_OPTION, $secret, '' ) );
+		return true;
 	}
 
 	/**
@@ -391,7 +452,7 @@ class Exporter {
 	 * returns. Saving a key leaves any secret in place.
 	 *
 	 * @param string $public_key The one-line public key.
-	 * @param string $source     'api' or 'pasted'. See PUBLIC_KEY_SOURCE_OPTION.
+	 * @param string $source     'api' or 'pasted'. See PUBLIC_KEY_META_OPTION.
 	 * @return bool Whether the key is now stored.
 	 */
 	public static function store_public_key( $public_key, $source = 'pasted' ) {
@@ -404,8 +465,70 @@ class Exporter {
 			return false;
 		}
 
-		update_option( self::PUBLIC_KEY_SOURCE_OPTION, $source, false );
+		self::write_option( self::PUBLIC_KEY_META_OPTION, self::new_meta( self::PUBLIC_KEY_OPTION, $public_key, $source ) );
+		delete_option( self::PUBLIC_KEY_SOURCE_OPTION );
+		delete_option( self::PUBLIC_KEY_EXPIRED_OPTION );
 		return true;
+	}
+
+	/**
+	 * Metadata for a credential stored now.
+	 *
+	 * @param string $option The credential's option.
+	 * @param string $value  The credential.
+	 * @param string $source 'api', 'pasted', or '' for unknown.
+	 * @return array
+	 */
+	private static function new_meta( $option, $value, $source ) {
+		return array(
+			'key_id'       => self::credential_id( $option, $value ),
+			'source'       => $source,
+			'user_id'      => get_current_user_id(),
+			'stored_at'    => time(),
+			'last_used_at' => 0,
+		);
+	}
+
+	/**
+	 * Identifies a credential without revealing it: the key id for a public
+	 * key, a hash prefix for a secret.
+	 *
+	 * @param string $option The credential's option.
+	 * @param string $value  The credential.
+	 * @return string
+	 */
+	private static function credential_id( $option, $value ) {
+		if ( self::PUBLIC_KEY_OPTION === $option ) {
+			try {
+				return Utils::public_key_fingerprint( $value );
+			} catch ( \InvalidArgumentException $exception ) {
+				// Not a key Reprint can read; the hash below still tells values apart.
+				unset( $exception );
+			}
+		}
+
+		return substr( hash( 'sha256', $value ), 0, 16 );
+	}
+
+	/**
+	 * A credential's metadata. A credential stored before metadata was kept,
+	 * or whose metadata is for another value, gets metadata starting its
+	 * clock now, so an upgrade doesn't cut off a running migration.
+	 *
+	 * @param string $option The credential's option.
+	 * @param string $value  The credential.
+	 * @return array
+	 */
+	private static function credential_meta( $option, $value ) {
+		$meta = get_option( self::META_OPTIONS[ $option ] );
+		if ( is_array( $meta ) && isset( $meta['key_id'], $meta['stored_at'] ) && self::credential_id( $option, $value ) === $meta['key_id'] ) {
+			return $meta;
+		}
+
+		$meta            = self::new_meta( $option, $value, self::PUBLIC_KEY_OPTION === $option ? self::legacy_source() : '' );
+		$meta['user_id'] = 0;
+		self::write_option( self::META_OPTIONS[ $option ], $meta );
+		return $meta;
 	}
 
 	/**
@@ -435,8 +558,32 @@ class Exporter {
 	 *                source was recorded.
 	 */
 	public static function public_key_source() {
+		$meta = get_option( self::PUBLIC_KEY_META_OPTION );
+		if ( is_array( $meta ) && in_array( $meta['source'] ?? '', array( 'api', 'pasted' ), true ) ) {
+			return $meta['source'];
+		}
+
+		return self::legacy_source();
+	}
+
+	/**
+	 * The source recorded for a key stored before PUBLIC_KEY_META_OPTION
+	 * existed, or ''.
+	 *
+	 * @return string
+	 */
+	private static function legacy_source() {
 		$source = get_option( self::PUBLIC_KEY_SOURCE_OPTION, '' );
 		return in_array( $source, array( 'api', 'pasted' ), true ) ? $source : '';
+	}
+
+	/**
+	 * Whether the public key expired unused and no key was stored since.
+	 *
+	 * @return bool
+	 */
+	public static function public_key_expired() {
+		return (bool) get_option( self::PUBLIC_KEY_EXPIRED_OPTION );
 	}
 
 	/**
@@ -496,16 +643,99 @@ class Exporter {
 			);
 		}
 
-		$secret         = get_option( self::SECRET_OPTION, '' );
-		$has_secret     = is_string( $secret ) && '' !== $secret;
-		$public_key     = get_option( self::PUBLIC_KEY_OPTION, '' );
-		$has_public_key = is_string( $public_key ) && '' !== $public_key;
+		$has_secret     = '' !== self::live_credential( self::SECRET_OPTION );
+		$has_public_key = '' !== self::live_credential( self::PUBLIC_KEY_OPTION );
 
 		return array(
 			'has_secret'     => $has_secret,
 			'has_public_key' => $has_public_key,
 			'has_credential' => Utils::key_auth_required() ? $has_public_key : $has_secret,
 		);
+	}
+
+	/**
+	 * The credential stored in an option, or '' for none. A credential unused
+	 * for UNUSED_TTL is deleted here, where every read goes, so no cron is needed.
+	 *
+	 * @param string $option The credential's option.
+	 * @return string
+	 */
+	private static function live_credential( $option ) {
+		$value = get_option( $option, '' );
+		if ( ! is_string( $value ) || '' === $value ) {
+			return '';
+		}
+
+		$meta = self::credential_meta( $option, $value );
+		if ( time() < max( (int) $meta['stored_at'], (int) ( $meta['last_used_at'] ?? 0 ) ) + self::UNUSED_TTL ) {
+			return $value;
+		}
+
+		if ( ! self::delete_option_if( $option, $value ) ) {
+			// Another request replaced it since the read: the new one is fresh.
+			$value = get_option( $option, '' );
+			return is_string( $value ) ? $value : '';
+		}
+		self::delete_option_if( self::META_OPTIONS[ $option ], maybe_serialize( $meta ) );
+
+		if ( self::PUBLIC_KEY_OPTION === $option ) {
+			update_option( self::PUBLIC_KEY_EXPIRED_OPTION, time(), false );
+		}
+		self::record_event(
+			self::PUBLIC_KEY_OPTION === $option ? 'public_key_expired' : 'secret_expired',
+			array(
+				'key_id'       => $meta['key_id'],
+				'stored_at'    => (int) $meta['stored_at'],
+				'last_used_at' => (int) ( $meta['last_used_at'] ?? 0 ),
+			)
+		);
+		return '';
+	}
+
+	/**
+	 * Deletes an option only while it still holds the given stored value, so
+	 * a value written meanwhile survives.
+	 *
+	 * @param string $option The option.
+	 * @param string $value  The value as stored in the database.
+	 * @return bool Whether the option was deleted.
+	 */
+	private static function delete_option_if( $option, $value ) {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- delete_option() can't make the delete conditional.
+		$deleted = $wpdb->delete(
+			$wpdb->options,
+			array(
+				'option_name'  => $option,
+				'option_value' => $value,
+			)
+		);
+		wp_cache_delete( $option, 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+
+		return (bool) $deleted;
+	}
+
+	/**
+	 * Records that a credential verified a request, at most once per
+	 * LAST_USE_INTERVAL.
+	 *
+	 * @param string $option The credential's option.
+	 */
+	private static function record_use( $option ) {
+		$meta = get_option( self::META_OPTIONS[ $option ] );
+		if ( ! is_array( $meta ) ) {
+			return;
+		}
+
+		$now = time();
+		if ( $now - (int) ( $meta['last_used_at'] ?? 0 ) < self::LAST_USE_INTERVAL ) {
+			return;
+		}
+
+		$meta['last_used_at'] = $now;
+		self::write_option( self::META_OPTIONS[ $option ], $meta );
 	}
 
 	/**
@@ -558,6 +788,8 @@ class Exporter {
 			$this->error( $status, $auth_failure['message'], $auth_failure['reason'] );
 			return;
 		}
+
+		self::record_use( Utils::key_auth_required() ? self::PUBLIC_KEY_OPTION : self::SECRET_OPTION );
 
 		try {
 			$options = $this->server_options();
