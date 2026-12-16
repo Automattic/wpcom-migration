@@ -437,7 +437,7 @@ function wpcom_migration_e2e_screen_step( $step ) {
 			break;
 
 		case 'plain-language-ignores-key':
-			// A stored key whose base64 spells the words the screen avoids.
+			// The key's text holds banned words; the check must ignore it.
 			$public_key = 'MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEApemRSAsecretReprint0123456789abcdefPEMrsa';
 			if ( ! Exporter::store_public_key( $public_key ) ) {
 				throw new RuntimeException( "Step '$step': could not store the key." );
@@ -451,7 +451,7 @@ function wpcom_migration_e2e_screen_step( $step ) {
 			wpcom_migration_e2e_expect_contains( $html, '>' . esc_textarea( $public_key ) . '</textarea>', $step );
 			wpcom_migration_e2e_expect_plain_language( $html, $step );
 
-			// The page's own text is still checked.
+			// Banned words outside the key are still caught.
 			$caught = null;
 			try {
 				wpcom_migration_e2e_expect_plain_language( str_replace( '<h1>Manage Migration Key</h1>', '<h1>Manage public key</h1>', $html ), $step );
@@ -727,8 +727,8 @@ function wpcom_migration_e2e_expect_key_denied( Key_Page $page, $step ) {
  * Fails when the markup, as text, uses a word the migration key screen keeps
  * out of sight.
  *
- * A textarea's contents are left out: on the key page that is the stored key,
- * random base64 that spells "pem" or "rsa" in about one key in 27.
+ * Skips textarea contents: that is the stored key, whose random text can
+ * spell a banned word such as "pem" or "rsa".
  *
  * @param string $html Rendered markup.
  * @param string $step Name of the step, for the error message.
