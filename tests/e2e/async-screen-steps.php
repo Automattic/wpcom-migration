@@ -262,7 +262,6 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			wpcom_migration_e2e_expect_equals( 'running', $data['status']['state'], $step );
 			wpcom_migration_e2e_expect_requests( 'start', 0, $step );
 			wpcom_migration_e2e_expect_not_started( $step );
-			wpcom_migration_e2e_expect_unlocked( $step );
 			break;
 
 		case 'route-retryable':
@@ -282,8 +281,6 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			wpcom_migration_e2e_expect_not_contains( $data['message'], 'Busy.', $step );
 			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
 			wpcom_migration_e2e_expect_not_started( $step );
-			// Released after a failure.
-			wpcom_migration_e2e_expect_unlocked( $step );
 			break;
 
 		case 'route-refused':
@@ -302,93 +299,6 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			wpcom_migration_e2e_expect_equals( 'WordPress.com could not start the migration. Error code: e2e_refusal. If it happens again, contact WordPress.com support with this code.', $data['message'], $step );
 			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
 			wpcom_migration_e2e_expect_not_started( $step );
-			wpcom_migration_e2e_expect_unlocked( $step );
-			break;
-
-		case 'lock-held':
-			// Another start holds the lock: answer already_starting, call
-			// nothing, and leave the lock alone.
-			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
-			wpcom_migration_e2e_status( null );
-			$held = wpcom_migration_e2e_plant_lock( 5 );
-			$data = wpcom_migration_e2e_expect_start_answer( 'already_starting', '', $step );
-			wpcom_migration_e2e_expect_equals( 'A migration is already being started from this site. Reload this page in a moment.', $data['message'], $step );
-			// Only the status is fetched.
-			foreach ( array( 'start', 'destination' ) as $endpoint ) {
-				wpcom_migration_e2e_expect_requests( $endpoint, 0, $step );
-			}
-			wpcom_migration_e2e_expect_equals( $held, wpcom_migration_e2e_lock(), $step );
-			wpcom_migration_e2e_expect_not_started( $step );
-			delete_option( Migration_Start::LOCK_OPTION );
-			break;
-
-		case 'lock-held-form':
-			// The form handler uses the same lock. It exits, so the next step
-			// checks the redirect.
-			wpcom_migration_e2e_status( null );
-			wpcom_migration_e2e_plant_lock( 5 );
-			wpcom_migration_e2e_post_start();
-			break;
-
-		case 'lock-held-form-check':
-			wpcom_migration_e2e_expect_redirect( 'already_starting', '', $step );
-			wpcom_migration_e2e_expect_requests( 'start', 0, $step );
-			wpcom_migration_e2e_expect_not_started( $step );
-			if ( null === wpcom_migration_e2e_lock() ) {
-				throw new RuntimeException( "Step '$step': the start turned away should leave the other's lock." );
-			}
-			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = 'already_starting';
-			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), 'A migration is already being started from this site. Reload this page in a moment.', $step );
-			delete_option( Migration_Start::LOCK_OPTION );
-			break;
-
-		case 'lock-stale':
-			// A stale lock is taken over, then released after the failure.
-			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
-			wpcom_migration_e2e_status( null );
-			wpcom_migration_e2e_plant_lock( Migration_Start::LOCK_TTL + 5 );
-			wpcom_migration_e2e_answer(
-				503,
-				array(
-					'code'    => 'e2e_unavailable',
-					'message' => 'Later.',
-					'data'    => array( 'status' => 503 ),
-				)
-			);
-			wpcom_migration_e2e_expect_start_answer( 'failed', 'e2e_unavailable', $step );
-			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
-			wpcom_migration_e2e_expect_unlocked( $step );
-			break;
-
-		case 'lock-released-between':
-			// The lock is released between the failed insert and the read:
-			// the insert is retried and the start proceeds.
-			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
-			wpcom_migration_e2e_status( null );
-			wpcom_migration_e2e_plant_lock( 5 );
-			$released = false;
-			add_filter(
-				'query',
-				function ( $query ) use ( &$released ) {
-					if ( ! $released && 0 === strpos( $query, 'SELECT option_value' ) && false !== strpos( $query, Migration_Start::LOCK_OPTION ) ) {
-						$released = true;
-						delete_option( Migration_Start::LOCK_OPTION );
-					}
-					return $query;
-				}
-			);
-			wpcom_migration_e2e_answer(
-				503,
-				array(
-					'code'    => 'e2e_unavailable',
-					'message' => 'Later.',
-					'data'    => array( 'status' => 503 ),
-				)
-			);
-			wpcom_migration_e2e_expect_start_answer( 'failed', 'e2e_unavailable', $step );
-			wpcom_migration_e2e_expect_equals( true, $released, $step );
-			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
-			wpcom_migration_e2e_expect_unlocked( $step );
 			break;
 
 		case 'route-started':
@@ -402,23 +312,7 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 					'site'  => array( 'blog_id' => WPCOM_MIGRATION_E2E_BLOG_ID_STARTED ),
 				)
 			);
-			// The lock is held while WordPress.com is asked.
-			$locked_during_start = null;
-			add_filter(
-				'pre_http_request',
-				function ( $response, $args, $url ) use ( &$locked_during_start ) {
-					if ( false !== strpos( $url, '/migration-plugin/start' ) ) {
-						$locked_during_start = null !== wpcom_migration_e2e_lock();
-					}
-					return $response;
-				},
-				1,
-				3
-			);
 			$data = wpcom_migration_e2e_expect_start_answer( 'started', '', $step );
-			wpcom_migration_e2e_expect_equals( true, $locked_during_start, $step );
-			// Released after a success.
-			wpcom_migration_e2e_expect_unlocked( $step );
 			wpcom_migration_e2e_expect_equals( 'Your migration has started. We\'ll email you when your site is ready to preview.', $data['message'], $step );
 			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
 			$started = get_option( Migration_Start::STARTED_OPTION );
@@ -444,17 +338,6 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			wpcom_migration_e2e_status( null );
 			wpcom_migration_e2e_expect_start_answer( 'not_offered', '', $step );
 			wpcom_migration_e2e_expect_requests( 'start', 0, $step );
-			break;
-
-		case 'lock-forgotten-on-deactivation':
-			// Deactivation deletes a leftover lock and the started marker.
-			wpcom_migration_e2e_plant_lock( 5 );
-			add_filter( 'jetpack_connection_disconnect_site_wpcom', '__return_false' );
-			deactivate_plugins( 'wpcom-migration/wpcom_migration.php' );
-			wpcom_migration_e2e_expect_unlocked( $step );
-			if ( false !== get_option( Migration_Start::STARTED_OPTION ) ) {
-				throw new RuntimeException( "Step '$step': deactivating should forget the start." );
-			}
 			break;
 
 		default:
@@ -609,40 +492,4 @@ function wpcom_migration_e2e_authenticate_with_app_password() {
 		throw new RuntimeException( 'The application password should authenticate the administrator.' );
 	}
 	wp_set_current_user( $user_id );
-}
-
-/**
- * Plants a start lock taken $age seconds ago and returns its value.
- *
- * @param int $age Seconds since it was taken.
- * @return string
- */
-function wpcom_migration_e2e_plant_lock( $age ) {
-	$value = ( time() - $age ) . ':e2e';
-	update_option( Migration_Start::LOCK_OPTION, $value, false );
-	return $value;
-}
-
-/**
- * Reads the start lock straight from the table, or null for none.
- *
- * @return string|null
- */
-function wpcom_migration_e2e_lock() {
-	global $wpdb;
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Reads the table itself, as the lock does.
-	return $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", Migration_Start::LOCK_OPTION ) );
-}
-
-/**
- * Fails if the start lock is held.
- *
- * @param string $step Step name, for the message.
- * @throws RuntimeException When it is.
- */
-function wpcom_migration_e2e_expect_unlocked( $step ) {
-	$held = wpcom_migration_e2e_lock();
-	if ( null !== $held ) {
-		throw new RuntimeException( "Step '$step': the start's lock should be released, found: $held" );
-	}
 }
