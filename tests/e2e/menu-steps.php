@@ -400,8 +400,14 @@ function wpcom_migration_e2e_menu_step( $step ) {
 				throw new RuntimeException( 'The network admin should have no plugin row, got: ' . wp_json_encode( $slugs ) );
 			}
 
-			// The network admin has no Reprint screen of its own, so network
-			// activation and its Settings link lead to the main site's.
+			// The network admin has no Reprint screen of its own, so the
+			// activation redirect leads to the main site's. It shows no
+			// Settings link (the plugin hooks plugin_action_links only, not
+			// network_admin_plugin_action_links); settingsLink() is checked
+			// anyway as a second reading of migrationScreenUrl(). Here the
+			// current site is the main site, so this guards against
+			// regressions without telling the old code from the new:
+			// multisite-subsite is the step that covers the change.
 			if ( ! is_network_admin() ) {
 				throw new RuntimeException( 'This step should run in the network admin.' );
 			}

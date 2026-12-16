@@ -37,7 +37,7 @@ Deactivating the plugin disconnects it and discards the credentials.
 - `admin.php?page=wpcom-migration-manual` — a debugging screen for setting up the credential by hand. Nothing links to it.
 - `admin.php?page=wpcom-migration` — the BlogVault screen the plugin had before Reprint, kept as a fallback. Nothing links to it, on a single site or in a network's admin.
 
-On a network, each site has its own Reprint screens and sidebar row, shown to super admins only, since one site is migrated at a time. Activating the plugin on a site, or following its Settings link there, lands on that site's screen; network activation lands on the main site's. Migrating also takes the administrator role on the site: the export carries only the site's own users, so the person migrating has to be one of them. A super admin without it is told how to add themselves.
+On a network, each site has its own Reprint screens and sidebar row, shown to super admins only, since one site is migrated at a time. The plugin is network-only, so it is activated from the network admin, not a site's dashboard. The next admin screen to load after activation sends the user on to a migration screen: that site's, or the main site's from the network admin, which has none. The Settings link a super admin sees in a site's plugin list leads to that site's screen. Migrating also takes the administrator role on the site: the export carries only the site's own users, so the person migrating has to be one of them. A super admin without it is told how to add themselves.
 
 ## Releasing
 
