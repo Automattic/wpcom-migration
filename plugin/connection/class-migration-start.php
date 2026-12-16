@@ -75,11 +75,19 @@ class Migration_Start {
 	const STARTED_TTL = 30 * MINUTE_IN_SECONDS;
 
 	/**
-	 * Seconds the request may take: it creates a site on WordPress.com.
+	 * Seconds the request may take. It creates a site on WordPress.com, which
+	 * suggests allowing 15 to 20 seconds.
 	 *
 	 * @var int
 	 */
-	const TIMEOUT = 30;
+	const TIMEOUT = 20;
+
+	/**
+	 * Refusals that may clear in a moment, whatever the HTTP status.
+	 *
+	 * @var string[]
+	 */
+	const RETRYABLE_CODES = array( 'source_not_ready', 'preview_site_busy', 'migration_plugin_start_in_progress', 'site_migration_already_in_progress' );
 
 	/**
 	 * Registers the form handler.
@@ -105,14 +113,14 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether the current user may start the migration here: the start is on,
-	 * the host verifies keys and certificates, they are connected, no start
-	 * from this site is under way, no migration key is stored, WordPress.com
-	 * answered that no migration of this site is under way, waiting for them
-	 * or completed, and it answered that no site of theirs is waiting. No
-	 * answer is not that answer: a completed migration started again would
-	 * make a second site. It asks for the status first, and where the
-	 * migration goes only when the status reports none.
+	 * Whether the current user may start the migration here: may_offer(), no
+	 * start under way, and WordPress.com reports no migration of this site
+	 * (none under way, waiting, completed or with its team) and no site of
+	 * theirs waiting for it.
+	 *
+	 * No answer counts as a no: starting a completed migration again would
+	 * make a second site. The status is asked first; the destination only
+	 * when the status reports none.
 	 *
 	 * A stored key belongs to a site set up on WordPress.com, pasted here or
 	 * installed by WordPress.com, and so does a site WordPress.com names; the
@@ -124,14 +132,38 @@ class Migration_Start {
 	 * @return bool
 	 */
 	public static function can_start() {
+		return self::may_offer()
+			&& ! self::is_started()
+			&& Migration_Status::reports_none()
+			&& Continue_Url::is_unmatched();
+	}
+
+	/**
+	 * Whether the screen shows the old-address notice: WordPress.com refused
+	 * the status with SOURCE_MISMATCH_CODE and may_offer() holds.
+	 *
+	 * The screen and the status route both use this, so the script only
+	 * reloads to a screen that shows the notice.
+	 *
+	 * @return bool
+	 */
+	public static function shows_source_mismatch() {
+		return self::may_offer() && Migration_Status::is_source_mismatch();
+	}
+
+	/**
+	 * Whether a start could be offered before asking WordPress.com: the start
+	 * is on, the host verifies keys and certificates, the user is connected,
+	 * and no migration key is stored.
+	 *
+	 * @return bool
+	 */
+	private static function may_offer() {
 		return self::is_enabled()
 			&& Utils::key_auth_required()
 			&& ! (int) \Jetpack_Options::get_option( 'fallback_no_verify_ssl_certs' )
 			&& Connection::is_user_connected()
-			&& ! self::is_started()
-			&& '' === Key_Page::stored_key()
-			&& Migration_Status::reports_none()
-			&& Continue_Url::is_unmatched();
+			&& '' === Key_Page::stored_key();
 	}
 
 	/**
@@ -314,7 +346,7 @@ class Migration_Start {
 		remove_filter( 'jetpack_client_verify_ssl_certs', array( __CLASS__, 'verify_ssl_certs' ), PHP_INT_MAX );
 
 		if ( is_wp_error( $response ) ) {
-			return new WP_Error( 'wpcom_unreachable', $response->get_error_message(), array( 'transport_code' => $response->get_error_code() ) );
+			return new WP_Error( self::timed_out( $response ) ? 'wpcom_timeout' : 'wpcom_unreachable', $response->get_error_message(), array( 'transport_code' => $response->get_error_code() ) );
 		}
 
 		$code   = (int) wp_remote_retrieve_response_code( $response );
@@ -333,6 +365,12 @@ class Migration_Start {
 			return new WP_Error( $error_code, '', array( 'status' => $code ) );
 		}
 
+		// WordPress.com's team has the migration, so nothing was started,
+		// whatever the state.
+		if ( $code >= 200 && $code < 300 && is_array( $answer ) && isset( $answer['assisted'] ) && true === $answer['assisted'] ) {
+			return new WP_Error( 'migration_assisted', '', array( 'status' => $code ) );
+		}
+
 		if ( $code < 200 || $code >= 300 || ! is_array( $answer ) || ! isset( $answer['state'] ) || ! is_string( $answer['state'] ) ) {
 			return new WP_Error( 'unexpected_response', '' );
 		}
@@ -340,6 +378,23 @@ class Migration_Start {
 		return array(
 			'blog_id' => isset( $answer['site']['blog_id'] ) && is_int( $answer['site']['blog_id'] ) && $answer['site']['blog_id'] > 0 ? $answer['site']['blog_id'] : null,
 		);
+	}
+
+	/**
+	 * Whether a request failed by timing out, rather than for a lasting reason
+	 * such as a bad certificate. cURL reports error 28; other transports say
+	 * "timed out".
+	 *
+	 * @param WP_Error $error Why the request failed.
+	 * @return bool
+	 */
+	public static function timed_out( WP_Error $error ) {
+		foreach ( $error->get_error_messages() as $message ) {
+			if ( preg_match( '/\bcURL error 28\b|\btimed out\b/i', (string) $message ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -353,10 +408,9 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether trying again may help: WordPress.com couldn't be reached or
-	 * failed, answered in a way it shouldn't, didn't know the plugin yet, was
-	 * creating another preview site for the user, or asked to be asked later.
-	 * Any other refusal stands.
+	 * Whether trying again may help: WordPress.com was unreachable, failed,
+	 * gave an unexpected answer, asked to be asked later, or refused with one
+	 * of RETRYABLE_CODES. Only the user retries; nothing here does.
 	 *
 	 * @param WP_Error $error Why the start failed.
 	 * @return bool
@@ -366,7 +420,7 @@ class Migration_Start {
 		$status = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
 
 		return 0 === $status || $status >= 500 || 429 === $status
-			|| in_array( $error->get_error_code(), array( 'source_not_ready', 'preview_site_busy' ), true );
+			|| in_array( $error->get_error_code(), self::RETRYABLE_CODES, true );
 	}
 
 	/**
@@ -428,7 +482,19 @@ class Migration_Start {
 
 		if ( '' !== $explained ) {
 			$message = $explained;
-			$type    = 'error';
+			// Already starting: a warning, not an error.
+			$type = in_array( $code, array( 'migration_plugin_start_in_progress', 'site_migration_already_in_progress' ), true ) ? 'warning' : 'error';
+		} elseif ( 'failed' === $result && 'wpcom_timeout' === $code ) {
+			// WordPress.com may have started it anyway. Starting again is
+			// safe: it answers with the migration under way.
+			$message = '<strong>' . esc_html__( 'WordPress.com didn\'t answer in time, so your migration may still be starting.', 'wpcom-migration' ) . '</strong> '
+				. esc_html__( 'Reload this page in a moment to see. If it hasn\'t started, it\'s safe to try again.', 'wpcom-migration' ) . ' '
+				. sprintf(
+					/* translators: %s: error code. */
+					esc_html( Settings_Page::checked_format( __( 'Error code: %s.', 'wpcom-migration' ), 'Error code: %s.', 1 ) ),
+					'<code>' . esc_html( $code ) . '</code>'
+				);
+			$type = 'warning';
 		} elseif ( 'started' === $result ) {
 			$message = esc_html__( 'Your migration has started. We\'ll email you when your site is ready to preview.', 'wpcom-migration' );
 			$type    = 'success';
@@ -442,7 +508,7 @@ class Migration_Start {
 			$message = '<strong>' . esc_html__( 'WordPress.com could not start the migration.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: error code. */
-					esc_html__( 'Error code: %s. If it happens again, contact WordPress.com support with this code.', 'wpcom-migration' ),
+					esc_html( Settings_Page::checked_format( __( 'Error code: %s. If it happens again, contact WordPress.com support with this code.', 'wpcom-migration' ), 'Error code: %s. If it happens again, contact WordPress.com support with this code.', 1 ) ),
 					'<code>' . esc_html( '' !== $code ? $code : 'unknown' ) . '</code>'
 				);
 			$type = 'error';
@@ -450,7 +516,7 @@ class Migration_Start {
 			$message = '<strong>' . esc_html__( 'The migration could not start.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: error code. */
-					esc_html__( 'Error code: %s. Try again in a moment.', 'wpcom-migration' ),
+					esc_html( Settings_Page::checked_format( __( 'Error code: %s. Try again in a moment.', 'wpcom-migration' ), 'Error code: %s. Try again in a moment.', 1 ) ),
 					'<code>' . esc_html( '' !== $code ? $code : 'unknown' ) . '</code>'
 				);
 			$type = 'error';
@@ -476,7 +542,7 @@ class Migration_Start {
 			return '<strong>' . esc_html__( 'WordPress.com can\'t create another preview site for your account.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: a link reading "WordPress.com". */
-					esc_html__( 'Confirm your email address, or keep or delete one of your preview sites on %s, then try again.', 'wpcom-migration' ),
+					esc_html( Settings_Page::checked_format( __( 'Confirm your email address, or keep or delete one of your preview sites on %s, then try again.', 'wpcom-migration' ), 'Confirm your email address, or keep or delete one of your preview sites on %s, then try again.', 1 ) ),
 					Settings_Page::wordpress_com_link()
 				);
 		}
@@ -491,13 +557,38 @@ class Migration_Start {
 				. esc_html__( 'Wait a while, then try again.', 'wpcom-migration' );
 		}
 
-		if ( 'preview_site_blocked' === $code ) {
+		if ( in_array( $code, array( 'migration_plugin_start_in_progress', 'site_migration_already_in_progress' ), true ) ) {
+			return '<strong>' . esc_html__( 'WordPress.com is already starting this site\'s migration.', 'wpcom-migration' ) . '</strong> '
+				. esc_html__( 'Reload this page in a moment to follow its progress.', 'wpcom-migration' );
+		}
+
+		// Previews unavailable or blocked for the account: the key still works.
+		if ( in_array( $code, array( 'preview_site_unavailable', 'preview_site_blocked' ), true ) ) {
 			return '<strong>' . esc_html__( 'WordPress.com can\'t create a preview site for this account.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
+					/* translators: %s: a link reading "Add Migration Key". */
+					esc_html( Settings_Page::checked_format( __( 'You can still migrate by copying over the migration key: %s.', 'wpcom-migration' ), 'You can still migrate by copying over the migration key: %s.', 1 ) ),
+					Settings_Page::key_link()
+				) . ' '
+				. sprintf(
 					/* translators: %s: error code. */
-					esc_html__( 'Contact WordPress.com support with this code: %s.', 'wpcom-migration' ),
+					esc_html( Settings_Page::checked_format( __( 'For help, contact WordPress.com support with this code: %s.', 'wpcom-migration' ), 'For help, contact WordPress.com support with this code: %s.', 1 ) ),
 					'<code>' . esc_html( $code ) . '</code>'
 				);
+		}
+
+		if ( Migration_Status::SOURCE_MISMATCH_CODE === $code ) {
+			return '<strong>' . esc_html__( 'WordPress.com has an old address for this site, so it can\'t start your migration from here.', 'wpcom-migration' ) . '</strong> '
+				. sprintf(
+					/* translators: %s: a link reading "Add Migration Key". */
+					esc_html( Settings_Page::checked_format( __( 'You can still migrate by copying over the migration key: %s.', 'wpcom-migration' ), 'You can still migrate by copying over the migration key: %s.', 1 ) ),
+					Settings_Page::key_link()
+				);
+		}
+
+		if ( 'migration_assisted' === $code ) {
+			return '<strong>' . esc_html__( 'WordPress.com\'s team is already taking care of this site\'s migration.', 'wpcom-migration' ) . '</strong> '
+				. esc_html__( 'There\'s nothing to start here.', 'wpcom-migration' );
 		}
 
 		return '';

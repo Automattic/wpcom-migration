@@ -11,9 +11,9 @@
  * sites/<id>/jetpack-active-connected-plugins. The destination answer is
  * unmatched with a 200, the status answer is no migration with a 200, and the
  * others are an empty object with a 200,
- * unless a step sets <prefix>_response (a raw body, or "fail" for a transport
- * error) or <prefix>_status. Every request bumps <prefix>_requests and is
- * recorded, with its body, in <prefix>_last.
+ * unless a step sets <prefix>_response (a raw body, "fail" for a timeout, or
+ * "fail-tls" for a certificate error) or <prefix>_status. Every request bumps
+ * <prefix>_requests and is recorded, with its body, in <prefix>_last.
  *
  * @package wpcom-migration
  */
@@ -45,6 +45,9 @@ function wpcom_migration_e2e_mock_response( $prefix, $default_body, $url, $args 
 	$body = get_option( $prefix . '_response', $default_body );
 	if ( 'fail' === $body ) {
 		return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 2001 milliseconds' );
+	}
+	if ( 'fail-tls' === $body ) {
+		return new WP_Error( 'http_request_failed', 'cURL error 60: SSL certificate problem: unable to get local issuer certificate' );
 	}
 
 	$status = (int) get_option( $prefix . '_status', 200 );

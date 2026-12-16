@@ -2,12 +2,13 @@
  * Asks the plugin's status route how the migration is going while the screen
  * is open. On the progress screen, redraws the bar, the steps and the
  * message as they change, in the markup the screen renders. Reloads the
- * screen once the state differs from the one it shows, or, on the screen
- * that says a start is under way, once it no longer is. An unknown state, or
- * a failed
- * ask, changes nothing: it asks again when the answer says, or later. A
- * refusal, as once the nonce has expired, or a missing route, as once the
- * start is switched off, stops it: asking again would get the same.
+ * screen when the state, whether WordPress.com's team has the migration,
+ * or (on the started screen) whether a start is under way changes.
+ * An unknown state or a failed ask changes nothing: it asks again when the
+ * answer says, or later. A refusal (an expired nonce) or a missing route
+ * (the start switched off) stops it, since asking again would get the same.
+ * An old-address answer reloads once to the screen that says so, which
+ * doesn't ask again.
  */
 ( function () {
 	'use strict';
@@ -111,10 +112,25 @@
 					return;
 				}
 
+				// Asking again won't change it until the user acts.
+				if ( status.source_mismatch === true ) {
+					window.location.reload();
+					return;
+				}
+
 				if (
 					typeof config.started === 'boolean' &&
 					typeof status.started === 'boolean' &&
 					status.started !== config.started
+				) {
+					window.location.reload();
+					return;
+				}
+
+				if (
+					typeof config.assisted === 'boolean' &&
+					typeof status.assisted === 'boolean' &&
+					status.assisted !== config.assisted
 				) {
 					window.location.reload();
 					return;

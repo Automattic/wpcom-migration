@@ -328,10 +328,12 @@ class Manual_Page {
 			: null;
 		if ( null !== $blog_id ) {
 			echo '<hr />';
-			echo '<p>' . sprintf(
-				/* translators: %d: WordPress.com blog ID. */
-				esc_html__( 'WordPress.com blog ID: %d', 'wpcom-migration' ),
-				(int) $blog_id
+			echo '<p>' . esc_html(
+				sprintf(
+					/* translators: %d: WordPress.com blog ID. */
+					Settings_Page::checked_format( __( 'WordPress.com blog ID: %d', 'wpcom-migration' ), 'WordPress.com blog ID: %d', 1, false, 'ds' ),
+					(int) $blog_id
+				)
 			) . '</p>';
 		}
 
