@@ -113,7 +113,8 @@
 					return;
 				}
 
-				// Asking again won't change it until the user connects again.
+				// The screen says so, and asking again won't change it until the
+				// user acts.
 				if ( status.source_mismatch === true ) {
 					window.location.reload();
 					return;

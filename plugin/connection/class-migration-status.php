@@ -27,9 +27,10 @@ use WP_REST_Server;
  * asking again.
  *
  * One refusal is told apart: WordPress.com's address for this site isn't this
- * site's, as after a change of domain it hasn't heard of. The screen then
- * says so, and the script stops asking: asking again won't change it until
- * the user connects again. It isn't stored either, so the next visit asks.
+ * site's, as after a change of domain it hasn't heard of. Where a start
+ * could otherwise be offered, the screen then says so, and the script stops
+ * asking: asking again won't change it until the user acts. Elsewhere it is
+ * only unknown. It isn't stored either, so the next visit asks.
  *
  * Everything in the answer is display data. Only the fields the screen shows
  * are kept, text is kept as plain text and escaped where it's printed, and
@@ -211,10 +212,11 @@ class Migration_Status {
 	/**
 	 * Answers the script: the state, whether a start from this site is under
 	 * way, whether WordPress.com's team has the migration (null when
-	 * unknown), whether WordPress.com's address for this site isn't this
-	 * site's, what the progress screen shows (see shown(): the message, the
-	 * steps, the current one and the percent), and when to ask again. A state
-	 * of null means unknown, or not shown here.
+	 * unknown), whether the screen says WordPress.com's address for this
+	 * site isn't this site's (see Migration_Start::shows_source_mismatch()),
+	 * what the progress screen shows (see shown(): the message, the steps,
+	 * the current one and the percent), and when to ask again. A state of
+	 * null means unknown, or not shown here.
 	 *
 	 * @return WP_REST_Response
 	 */
@@ -229,7 +231,7 @@ class Migration_Status {
 				'message'         => null === $shown ? '' : $shown['message'],
 				'started'         => Connection::is_user_connected() && Migration_Start::is_started(),
 				'assisted'        => null === $status ? null : self::is_assisted( $status ),
-				'source_mismatch' => self::is_source_mismatch(),
+				'source_mismatch' => Migration_Start::shows_source_mismatch(),
 				'steps'           => $progress['steps'],
 				'step'            => $progress['step'],
 				'percent'         => $progress['percent'],
@@ -279,14 +281,15 @@ class Migration_Status {
 
 	/**
 	 * Whether a status says WordPress.com's team has the migration and
-	 * hasn't finished it, whatever its state. Nothing is started, retried or
-	 * keyed from here then.
+	 * hasn't completed it, whatever its other state. Nothing is started,
+	 * retried or keyed from here then. A completed one is shown as any other
+	 * completed one, with its preview or its domain to connect.
 	 *
 	 * @param array $status A status, as current() gives it.
 	 * @return bool
 	 */
 	public static function is_assisted( array $status ) {
-		return true === ( $status['assisted'] ?? false );
+		return true === ( $status['assisted'] ?? false ) && 'completed' !== $status['state'];
 	}
 
 	/**
@@ -403,14 +406,11 @@ class Migration_Status {
 	 * @return array{step: string, percent: string}
 	 */
 	public static function progress_formats() {
-		$step    = 'Step %1$d of %2$d: %3$s';
-		$percent = '%1$d%% · %2$s';
-
 		return array(
 			/* translators: 1: the current step's number, 2: how many steps there are, 3: the current step, such as "Copying your site". */
-			'step'    => Settings_Page::checked_format( __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), $step, 3, true ),
+			'step'    => Settings_Page::format( static fn() => __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), 3, true ),
 			/* translators: 1: how far along the migration is, as a percent, 2: the current step, such as "Step 2 of 4: Checking your site". */
-			'percent' => Settings_Page::checked_format( __( '%1$d%% · %2$s', 'wpcom-migration' ), $percent, 2, true ),
+			'percent' => Settings_Page::format( static fn() => __( '%1$d%% · %2$s', 'wpcom-migration' ), 2, true ),
 		);
 	}
 
@@ -521,7 +521,7 @@ class Migration_Status {
 	/**
 	 * The stored status while it is fresh, else a fetched one. Only an answer
 	 * is stored, never a failure, nor WordPress.com's refusal over the site's
-	 * address: the next visit asks again, as after connecting again.
+	 * address: the next visit asks again.
 	 *
 	 * @return array|string|null The status, SOURCE_MISMATCH_CODE, or null when
 	 *                           unknown.

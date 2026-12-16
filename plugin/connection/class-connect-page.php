@@ -11,6 +11,7 @@
 namespace Automattic\WPCOM_Migration;
 
 use Automattic\WPCOM_Migration\Reprint\Access;
+use Automattic\WPCOM_Migration\Reprint\Settings_Page;
 
 /**
  * WordPress.com connection section of the Reprint migration screen.
@@ -250,19 +251,15 @@ class Connect_Page {
 	 * Renders the login form as one of the screen's buttons. render_terms()
 	 * renders the terms it agrees to.
 	 *
-	 * A connected user connects again through it too, which sends
-	 * WordPress.com the site's current address.
-	 *
-	 * @param bool   $secondary Whether another button is the primary one.
-	 * @param string $label     What it reads, or '' for Connect to WordPress.com.
+	 * @param bool $secondary Whether another button is the primary one.
 	 */
-	public function render_connect_button( $secondary = false, $label = '' ) {
+	public function render_connect_button( $secondary = false ) {
 		?>
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::CONNECT_ACTION ); ?>" />
 			<?php wp_nonce_field( self::CONNECT_ACTION ); ?>
 			<button type="submit" class="wpcom-migration-button<?php echo $secondary ? ' wpcom-migration-button--secondary' : ''; ?>">
-				<?php echo esc_html( '' !== $label ? $label : __( 'Connect to WordPress.com', 'wpcom-migration' ) ); ?>
+				<?php esc_html_e( 'Connect to WordPress.com', 'wpcom-migration' ); ?>
 			</button>
 		</form>
 		<?php
@@ -277,7 +274,7 @@ class Connect_Page {
 			<?php
 			printf(
 				/* translators: %s: link to the WordPress.com terms of service. */
-				esc_html__( 'By connecting, you agree to the %s.', 'wpcom-migration' ),
+				Settings_Page::format( static fn() => esc_html__( 'By connecting, you agree to the %s.', 'wpcom-migration' ), 1 ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- esc_html__() escapes.
 				'<a href="https://wordpress.com/tos/" target="_blank" rel="noreferrer">' . esc_html__( 'WordPress.com Terms of Service', 'wpcom-migration' ) . '</a>'
 			);
 			?>
@@ -338,7 +335,7 @@ class Connect_Page {
 		}
 		if ( array() !== $shared_with ) {
 			/* translators: %s: plugin names, e.g. "Jetpack" or "Jetpack and Jetpack Boost". */
-			$details[] = esc_html( sprintf( __( 'Shared with %s', 'wpcom-migration' ), wp_sprintf_l( '%l', $shared_with ) ) );
+			$details[] = esc_html( sprintf( Settings_Page::format( static fn() => __( 'Shared with %s', 'wpcom-migration' ), 1 ), wp_sprintf_l( '%l', $shared_with ) ) );
 		} elseif ( $disconnect ) {
 			// The button submits the form below, outside this paragraph.
 			$details[] = '<button type="submit" form="wpcom-migration-disconnect" class="wpcom-migration-link wpcom-migration-link--quiet">' . esc_html__( 'Disconnect', 'wpcom-migration' ) . '</button>';
@@ -355,7 +352,7 @@ class Connect_Page {
 					<?php
 					echo '' !== $name
 						/* translators: %s: the WordPress.com account's display name. */
-						? esc_html( sprintf( __( 'Connected as %s', 'wpcom-migration' ), $name ) )
+						? esc_html( sprintf( Settings_Page::format( static fn() => __( 'Connected as %s', 'wpcom-migration' ), 1 ), $name ) )
 						: esc_html__( 'Connected to WordPress.com', 'wpcom-migration' );
 					?>
 				</p>
@@ -409,7 +406,7 @@ class Connect_Page {
 				'<strong>' . esc_html__( 'This site could not register with WordPress.com.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: error code. */
-					esc_html__( 'Error code: %s. Check that the site can reach wordpress.com and try again.', 'wpcom-migration' ),
+					Settings_Page::format( static fn() => esc_html__( 'Error code: %s. Check that the site can reach wordpress.com and try again.', 'wpcom-migration' ), 1 ),
 					'<code>' . esc_html( '' !== $code ? $code : 'unknown' ) . '</code>'
 				),
 				true

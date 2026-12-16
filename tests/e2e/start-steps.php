@@ -298,6 +298,15 @@ function wpcom_migration_e2e_start_step( $step ) {
 		case 'assert-unreachable':
 			wpcom_migration_e2e_expect_redirect( 'failed', 'wpcom_unreachable', $step );
 			wpcom_migration_e2e_expect_not_started( $step );
+			// No answer, as after the timeout: WordPress.com may have started
+			// it all the same, so the notice doesn't say it couldn't.
+			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = 'failed';
+			$_GET[ Migration_Start::CODE_QUERY_ARG ]   = 'wpcom_unreachable';
+			$html                                      = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'notice-warning', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'your migration may still be starting.', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Reload this page in a moment to see. If it hasn&#39;t started, it&#39;s safe to try again.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'could not start', $step );
 			break;
 
 		case 'start-not-json':
@@ -342,6 +351,13 @@ function wpcom_migration_e2e_start_step( $step ) {
 
 		case 'assert-server-error':
 			wpcom_migration_e2e_expect_redirect( 'failed', 'wpcom_http_502', $step );
+			// WordPress.com answered: the start failed.
+			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = 'failed';
+			$_GET[ Migration_Start::CODE_QUERY_ARG ]   = 'wpcom_http_502';
+			$html                                      = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'The migration could not start.', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Error code: <code>wpcom_http_502</code>. Try again in a moment.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'may still be starting', $step );
 			break;
 
 		case 'request-verifies-certificates':
@@ -1547,7 +1563,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 			foreach ( $cases as $case => $body ) {
 				wpcom_migration_e2e_status( $body );
 				$html = wpcom_migration_e2e_render_start_screen();
-				wpcom_migration_e2e_expect_contains( $html, 'migration team is taking care of your migration', "$step ($case)" );
+				wpcom_migration_e2e_expect_contains( $html, 'migration team is taking care of moving your site', "$step ($case)" );
 				wpcom_migration_e2e_expect_contains( $html, 'href="' . WPCOM_MIGRATION_E2E_MANAGE_URL . '" target="_blank" rel="noreferrer"><span class="wpcom-migration-external-link__contents">Open your site on WordPress.com</span>', "$step ($case)" );
 				wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', "$step ($case)" );
 				wpcom_migration_e2e_expect_not_contains( $html, 'Migration Key', "$step ($case)" );
@@ -1559,15 +1575,22 @@ function wpcom_migration_e2e_start_step( $step ) {
 				wpcom_migration_e2e_expect_primary_count( $html, 0, "$step ($case)" );
 				// It asks again, and reloads once the team no longer has it.
 				wpcom_migration_e2e_expect_script( $body['state'], "$step ($case)", null, true );
-				if ( Migration_Start::can_start() ) {
-					throw new RuntimeException( "Step '$step' ($case): nothing should start while the team has it." );
-				}
 				$data = wpcom_migration_e2e_status_route( true )->get_data();
 				if ( true !== $data['assisted'] || $body['state'] !== $data['state'] || false !== $data['source_mismatch'] ) {
 					throw new RuntimeException( "Step '$step' ($case): the route should say the team has it: " . wp_json_encode( $data ) );
 				}
 			}
 			Migration_Start::forget();
+
+			// With no start under way here either, nothing starts while the
+			// team has it.
+			foreach ( $cases as $case => $body ) {
+				wpcom_migration_e2e_status( $body );
+				if ( Migration_Start::is_started() || Migration_Start::can_start() ) {
+					throw new RuntimeException( "Step '$step' ($case): nothing should start while the team has it." );
+				}
+				wpcom_migration_e2e_expect_not_contains( wpcom_migration_e2e_render_start_screen(), 'value="' . Migration_Start::START_ACTION . '"', "$step ($case)" );
+			}
 
 			// Without a link to the site, the screen has none.
 			wpcom_migration_e2e_status(
@@ -1578,9 +1601,26 @@ function wpcom_migration_e2e_start_step( $step ) {
 				)
 			);
 			$html = wpcom_migration_e2e_render_start_screen();
-			wpcom_migration_e2e_expect_contains( $html, 'migration team is taking care of your migration', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'migration team is taking care of moving your site', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'Open your site on WordPress.com', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'e2e.example/phish', $step );
+
+			// Completed, it's the screen for a completed migration, with its
+			// preview, however the team has it.
+			wpcom_migration_e2e_status(
+				array(
+					'state'    => 'completed',
+					'assisted' => true,
+					'preview'  => array( 'share_url' => 'https://preview-e2e.wpcomstaging.com/?share=e2e' ),
+					'site'     => array( 'manage_url' => WPCOM_MIGRATION_E2E_MANAGE_URL ),
+				)
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'Preview your site', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'taking care of moving your site', $step );
+			if ( false !== wpcom_migration_e2e_status_route( true )->get_data()['assisted'] ) {
+				throw new RuntimeException( "Step '$step': a completed migration should not count as with the team." );
+			}
 
 			// Even with nothing else under way, the team's migration isn't
 			// started again from here.
@@ -1618,7 +1658,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 				wpcom_migration_e2e_status( $body );
 				$html = wpcom_migration_e2e_render_start_screen();
 				wpcom_migration_e2e_expect_contains( $html, 'needs your attention', "$step ($case)" );
-				wpcom_migration_e2e_expect_not_contains( $html, 'taking care of your migration', "$step ($case)" );
+				wpcom_migration_e2e_expect_not_contains( $html, 'taking care of moving your site', "$step ($case)" );
 				wpcom_migration_e2e_expect_script( 'failed', "$step ($case)" );
 				if ( false !== Migration_Status::current()['assisted'] ) {
 					throw new RuntimeException( "Step '$step' ($case): assisted should be kept as false." );
@@ -1676,17 +1716,19 @@ function wpcom_migration_e2e_start_step( $step ) {
 
 		case 'status-source-mismatch':
 			// WordPress.com's address for the site isn't the site's: the
-			// screen says so, before a start under way here too, offers
-			// connecting again and the key, and has no script, so nothing
-			// asks again on its own. Nothing is kept: the next visit asks.
+			// screen says so, before a start under way here too, offers the
+			// key as the way on, not connecting again, which doesn't change
+			// it, and has no script, so nothing asks again on its own.
+			// Nothing is kept: the next visit asks.
 			wpcom_migration_e2e_mark_started();
 			wpcom_migration_e2e_destination( null );
 			wpcom_migration_e2e_status_mismatch();
 			$html = wpcom_migration_e2e_render_start_screen();
-			wpcom_migration_e2e_expect_contains( $html, 'WordPress.com has a different address for this site', $step );
-			wpcom_migration_e2e_expect_contains( $html, 'value="' . Connect_Page::CONNECT_ACTION . '"', $step );
-			wpcom_migration_e2e_expect_contains( $html, 'Reconnect to WordPress.com', $step );
-			wpcom_migration_e2e_expect_contains( $html, wpcom_migration_e2e_key_link(), $step );
+			wpcom_migration_e2e_expect_contains( $html, 'WordPress.com has an old address for this site, so it can&#8217;t start or show your migration from here.', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'You can still migrate by copying over the migration key.', $step );
+			wpcom_migration_e2e_expect_contains( $html, '<a class="wpcom-migration-button" href="' . esc_url( Key_Page::page_url() ) . '">Add Migration Key</a>', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Connect_Page::CONNECT_ACTION . '"', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Reconnect', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, WPCOM_MIGRATION_E2E_PROGRESS, $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'The source site does not match.', $step );
@@ -1695,9 +1737,6 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
 			if ( false !== get_transient( Migration_Status::transient() ) ) {
 				throw new RuntimeException( "Step '$step': the refusal should not be kept." );
-			}
-			if ( Migration_Start::can_start() ) {
-				throw new RuntimeException( "Step '$step': nothing should start while the address differs." );
 			}
 
 			// The route says so, so the script stops; asked again, it asks
@@ -1711,12 +1750,59 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_requests( 'status', 2, $step );
 			Migration_Start::forget();
 
-			// With a key stored, the quiet link manages it.
+			// With no start under way, the same screen, and no start: the
+			// mismatch alone holds it off.
+			wpcom_migration_e2e_status_mismatch();
+			$html = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, 'WordPress.com has an old address for this site', $step );
+			wpcom_migration_e2e_expect_primary_count( $html, 1, $step );
+			wpcom_migration_e2e_expect_contains( $html, '>Add Migration Key</a>', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
+			if ( Migration_Start::is_started() || Migration_Start::can_start() ) {
+				throw new RuntimeException( "Step '$step': nothing should start while the address differs." );
+			}
+			if ( true !== wpcom_migration_e2e_status_route( true )->get_data()['source_mismatch'] ) {
+				throw new RuntimeException( "Step '$step': the route should say the address differs with no start under way." );
+			}
+
+			// Where no start would be offered anyway, the screen is the one
+			// it was before, and so is the route's answer: the script, if
+			// any, doesn't reload to a screen that won't say so. With a key
+			// stored: the user is sent on with it.
 			Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
 			wpcom_migration_e2e_status_mismatch();
 			$html = wpcom_migration_e2e_render_start_screen();
+			$data = wpcom_migration_e2e_status_route( true )->get_data();
 			Exporter::discard_public_key();
-			wpcom_migration_e2e_expect_contains( $html, wpcom_migration_e2e_key_link( 'Manage Migration Key' ), $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Continue on WordPress.com', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Manage Migration Key', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'old address', $step );
+			if ( false !== $data['source_mismatch'] ) {
+				throw new RuntimeException( "Step '$step' (key stored): the route should not say the address differs." );
+			}
+
+			// Without OpenSSL, or where the connection skips certificate
+			// checks: the screen for a site set up on WordPress.com first.
+			foreach ( array( 'no OpenSSL', 'no certificate checks' ) as $case ) {
+				if ( 'no OpenSSL' === $case ) {
+					Utils::override_key_auth_required_for_tests( false );
+				} else {
+					Jetpack_Options::update_option( 'fallback_no_verify_ssl_certs', 1 );
+				}
+				wpcom_migration_e2e_status_mismatch();
+				$html = wpcom_migration_e2e_render_start_screen();
+				$data = wpcom_migration_e2e_status_route( true )->get_data();
+				if ( 'no OpenSSL' === $case ) {
+					Utils::override_key_auth_required_for_tests( null );
+				} else {
+					Jetpack_Options::update_option( 'fallback_no_verify_ssl_certs', 0 );
+				}
+				wpcom_migration_e2e_expect_contains( $html, 'set up your new site on WordPress.com first', "$step ($case)" );
+				wpcom_migration_e2e_expect_not_contains( $html, 'old address', "$step ($case)" );
+				if ( false !== $data['source_mismatch'] ) {
+					throw new RuntimeException( "Step '$step' ($case): the route should not say the address differs." );
+				}
+			}
 
 			// Another refusal, even with a 403, is only unknown.
 			wpcom_migration_e2e_status(
@@ -1727,7 +1813,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 				403
 			);
 			$html = wpcom_migration_e2e_render_start_screen();
-			wpcom_migration_e2e_expect_not_contains( $html, 'different address', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'old address', $step );
 			if ( false !== wpcom_migration_e2e_status_route( true )->get_data()['source_mismatch'] ) {
 				throw new RuntimeException( "Step '$step': another refusal should not be a mismatch." );
 			}
@@ -1735,7 +1821,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 			// Once WordPress.com answers, it's the screen for the answer.
 			wpcom_migration_e2e_status( null );
 			$html = wpcom_migration_e2e_render_start_screen();
-			wpcom_migration_e2e_expect_not_contains( $html, 'different address', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'old address', $step );
 			wpcom_migration_e2e_expect_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
 			break;
 
@@ -1831,14 +1917,33 @@ function wpcom_migration_e2e_start_step( $step ) {
 				array( '%0$s', 1, false, false ),
 				array( '%1$s 50%', 1, false, false ),
 				array( '%5.2f', 1, false, false ),
+				// The values are strings: no number conversions.
+				array( '%d', 1, false, false ),
+				array( '%1$d', 1, false, false ),
 				array( '%s', 1, true, false ),
 				array( '%2$d of %1$d', 2, true, true ),
+				array( '%1$s: %2$d', 2, true, true ),
 			);
 			foreach ( $checks as $check ) {
 				$fits = 'original' !== Settings_Page::checked_format( $check[0], 'original', $check[1], $check[2] );
 				if ( $check[3] !== $fits ) {
 					throw new RuntimeException( "Step '$step': " . $check[0] . ( $check[3] ? ' should fit.' : ' should not fit.' ) );
 				}
+			}
+
+			// format() finds the untranslated text through the same call, and
+			// leaves no filter of its own behind.
+			/* translators: %s: the WordPress.com account's display name. */
+			$connected_as = static fn() => __( 'Connected as %s', 'wpcom-migration' );
+			$translations = array( 'Connected as %s' => 'Verbunden als %d' );
+			add_filter( 'gettext', $translate, 10, 3 );
+			$bad          = Settings_Page::format( $connected_as, 1 );
+			$translations = array( 'Connected as %s' => 'Verbunden als %s' );
+			$good         = Settings_Page::format( $connected_as, 1 );
+			$after        = $connected_as();
+			remove_filter( 'gettext', $translate, 10 );
+			if ( 'Connected as %s' !== $bad || 'Verbunden als %s' !== $good || 'Verbunden als %s' !== $after || has_filter( 'gettext_wpcom-migration' ) ) {
+				throw new RuntimeException( "Step '$step': format() should check the translation against the untranslated text: $bad, $good, $after." );
 			}
 			wpcom_migration_e2e_status( null );
 			break;
@@ -1882,16 +1987,34 @@ function wpcom_migration_e2e_start_step( $step ) {
 			throw new RuntimeException( "Step '$step': the handler should redirect." );
 
 		case 'assert-source-mismatch':
-			// Trying again won't help until the user connects again.
+			// Trying again won't help: the key is the way on.
 			wpcom_migration_e2e_expect_redirect( 'refused', Migration_Status::SOURCE_MISMATCH_CODE, $step );
 			wpcom_migration_e2e_expect_not_started( $step );
 			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = 'refused';
 			$_GET[ Migration_Start::CODE_QUERY_ARG ]   = Migration_Status::SOURCE_MISMATCH_CODE;
 			$html                                      = wpcom_migration_e2e_render_start_screen();
-			wpcom_migration_e2e_expect_contains( $html, 'WordPress.com has a different address for this site.', $step );
-			wpcom_migration_e2e_expect_contains( $html, 'Connect to WordPress.com again', $step );
-			wpcom_migration_e2e_expect_contains( $html, wpcom_migration_e2e_key_link(), $step );
+			wpcom_migration_e2e_expect_contains( $html, 'WordPress.com has an old address for this site, so it can&#39;t start your migration from here.', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'You can still migrate by copying over the migration key: ' . wpcom_migration_e2e_key_link() . '.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'econnect', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'The source site does not match.', $step );
+
+			// A translation with placeholders it has no value for gives way
+			// to the untranslated text, rather than breaking the screen.
+			$translate = static function ( $translation, $text, $domain ) {
+				return 'wpcom-migration' === $domain && 0 === strpos( $text, 'You can still migrate' ) ? 'Schlüssel: %2$s %d' : $translation;
+			};
+			add_filter( 'gettext', $translate, 10, 3 );
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Turns a warning into a failure.
+			set_error_handler(
+				static function ( $errno, $errstr ) use ( $step ) {
+					throw new RuntimeException( "Step '$step': " . $errstr );
+				}
+			);
+			$html = wpcom_migration_e2e_render_start_screen();
+			restore_error_handler();
+			remove_filter( 'gettext', $translate, 10 );
+			wpcom_migration_e2e_expect_contains( $html, 'You can still migrate by copying over the migration key: ' . wpcom_migration_e2e_key_link() . '.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Schlüssel', $step );
 			break;
 
 		case 'start-in-progress':
@@ -1916,7 +2039,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_not_started( $step );
 			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = 'failed';
 			$_GET[ Migration_Start::CODE_QUERY_ARG ]   = 'migration_plugin_start_in_progress';
-			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), 'Try again in a few seconds.', $step );
+			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), 'Reload this page in a few seconds to follow its progress.', $step );
 			break;
 
 		case 'start-already-in-progress':
@@ -1939,7 +2062,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_not_started( $step );
 			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = 'failed';
 			$_GET[ Migration_Start::CODE_QUERY_ARG ]   = 'site_migration_already_in_progress';
-			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), 'Try again in about 30 seconds.', $step );
+			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), 'A migration of this site is already starting on WordPress.com.</strong> Check back in about 30 seconds.', $step );
 			break;
 
 		case 'start-preview-unavailable':
