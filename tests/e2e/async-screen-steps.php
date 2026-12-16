@@ -228,10 +228,12 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 		case 'route-app-password':
 			// An application password is no way in, with the nonce or
 			// without: the screen, logged in to this site, is the only caller.
+			// The user's own logged-in cookie goes along, so only the
+			// application password can turn the request away.
 			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
 			wpcom_migration_e2e_authenticate_with_app_password();
-			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_start_route( false, 'POST', false ), 403, $step );
-			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_start_route( true, 'POST', false ), 403, $step );
+			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_start_route( false ), 403, $step );
+			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_start_route( true ), 403, $step );
 			wpcom_migration_e2e_expect_requests( 'start', 0, $step );
 			wpcom_migration_e2e_expect_not_started( $step );
 			break;
@@ -367,6 +369,37 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 				)
 			);
 			wpcom_migration_e2e_expect_start_answer( 'failed', 'e2e_unavailable', $step );
+			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
+			wpcom_migration_e2e_expect_unlocked( $step );
+			break;
+
+		case 'lock-released-between':
+			// The lock is released between the insert that finds it and the
+			// read: the insert is tried again, and the start goes ahead.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_plant_lock( 5 );
+			$released = false;
+			add_filter(
+				'query',
+				function ( $query ) use ( &$released ) {
+					if ( ! $released && 0 === strpos( $query, 'SELECT option_value' ) && false !== strpos( $query, Migration_Start::LOCK_OPTION ) ) {
+						$released = true;
+						delete_option( Migration_Start::LOCK_OPTION );
+					}
+					return $query;
+				}
+			);
+			wpcom_migration_e2e_answer(
+				503,
+				array(
+					'code'    => 'e2e_unavailable',
+					'message' => 'Later.',
+					'data'    => array( 'status' => 503 ),
+				)
+			);
+			wpcom_migration_e2e_expect_start_answer( 'failed', 'e2e_unavailable', $step );
+			wpcom_migration_e2e_expect_equals( true, $released, $step );
 			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
 			wpcom_migration_e2e_expect_unlocked( $step );
 			break;

@@ -270,6 +270,8 @@ class Migration_Start {
 	 * so two starts at once could both succeed. Here the table decides:
 	 * the insert adds a row only if there is none, and a takeover replaces
 	 * only the stale value it read, so of two starts at once, one wins.
+	 * When the insert finds a lock that is gone by the time it is read, its
+	 * holder released it in between, so the insert is tried once more.
 	 *
 	 * @return string The lock's value, to release it with, or '' when
 	 *                another start holds it.
@@ -277,16 +279,22 @@ class Migration_Start {
 	private static function lock() {
 		global $wpdb;
 
-		$value = time() . ':' . wp_generate_password( 12, false );
+		// Not wp_generate_password(): sites can filter it through
+		// `random_password`, and the token only has to be unique.
+		$value  = time() . ':' . bin2hex( random_bytes( 6 ) );
+		$insert = $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::LOCK_OPTION, $value );
+		$select = $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK_OPTION );
 
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- A lock lives in the table, never in a cache.
-		$added = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::LOCK_OPTION, $value ) );
-		if ( 1 === (int) $added ) {
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- A lock lives in the table, never in a cache; both queries are prepared above.
+		if ( 1 === (int) $wpdb->query( $insert ) ) {
 			return $value;
 		}
 
-		$held = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK_OPTION ) );
-		if ( null === $held || time() - (int) $held <= self::LOCK_TTL ) {
+		$held = $wpdb->get_var( $select );
+		if ( null === $held ) {
+			return 1 === (int) $wpdb->query( $insert ) ? $value : '';
+		}
+		if ( time() - (int) $held <= self::LOCK_TTL ) {
 			return '';
 		}
 
