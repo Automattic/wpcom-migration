@@ -269,9 +269,11 @@ class Settings_Page {
 			// another migration, or this one set up and waiting. So only a
 			// change reloads it, or the start ending: the key installed, the
 			// start lapsed or called off. Only this start's own status is
-			// shown, never another migration's.
+			// shown, never another migration's. Until it runs, the key is
+			// how to go on if WordPress.com can't install it. A stored key
+			// ends the start, so there is none to manage here.
 			$current = \Automattic\WPCOM_Migration\Migration_Status::current();
-			$this->render_progress( \Automattic\WPCOM_Migration\Migration_Status::shown(), null === $current ? 'none' : $current['state'], true, true );
+			$this->render_progress( \Automattic\WPCOM_Migration\Migration_Status::shown(), null === $current ? 'none' : $current['state'], true, true, true );
 			$section->render_account();
 			return;
 		}
@@ -463,7 +465,10 @@ class Settings_Page {
 	 * a migration WordPress.com reports being prepared or copied. There is
 	 * nothing for the user to do on WordPress.com meanwhile, so no button:
 	 * a progress bar, the steps, WordPress.com's progress message, and a
-	 * link to follow it there.
+	 * link to follow it there. For a start from here not yet running, a
+	 * quiet link to the migration key too: the way on if WordPress.com can't
+	 * install the key itself. Once the site is prepared or copied, the key
+	 * isn't for changing.
 	 *
 	 * The bar fills to the percent WordPress.com gives. Without one, it fills
 	 * to the middle of the current step and pulses there, and screen readers
@@ -473,17 +478,18 @@ class Settings_Page {
 	 * bar in place, and reloads the screen when the state changes, or, for a
 	 * start from here, once the start is over.
 	 *
-	 * @param array|null $status  The status shown, or null for a start's
-	 *                            first step; see Migration_Status::shown().
-	 * @param string     $state   The state the screen stands for, which the
-	 *                            script compares: one of STATES.
-	 * @param bool       $started Whether this is a start from here that
-	 *                            WordPress.com doesn't report running yet.
-	 * @param bool       $preview Whether it is a start from here, into a
-	 *                            preview site, rather than one set up on
-	 *                            WordPress.com.
+	 * @param array|null $status    The status shown, or null for a start's
+	 *                              first step; see Migration_Status::shown().
+	 * @param string     $state     The state the screen stands for, which the
+	 *                              script compares: one of STATES.
+	 * @param bool       $started   Whether this is a start from here that
+	 *                              WordPress.com doesn't report running yet.
+	 * @param bool       $preview   Whether it is a start from here, into a
+	 *                              preview site, rather than one set up on
+	 *                              WordPress.com.
+	 * @param bool       $offer_key Whether to link to the migration key.
 	 */
-	private function render_progress( $status, $state, $started, $preview ) {
+	private function render_progress( $status, $state, $started, $preview, $offer_key = false ) {
 		$progress = \Automattic\WPCOM_Migration\Migration_Status::progress( $status );
 		$steps    = $progress['steps'];
 		$step     = $progress['step'];
@@ -496,6 +502,8 @@ class Settings_Page {
 
 		self::render_sentence( __( 'Your migration is under way. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
 
+		// The formats are checked: a translation with other placeholders gives
+		// way to the untranslated one, so these can't throw.
 		$step_text = sprintf( $formats['step'], $step, count( $steps ), $steps[ $step - 1 ] );
 		$fill      = null !== $percent ? $percent : (int) round( ( $step - 0.5 ) / count( $steps ) * 100 );
 
@@ -537,6 +545,12 @@ class Settings_Page {
 			. '<span class="wpcom-migration-external-link__contents">' . esc_html__( 'Follow on WordPress.com', 'wpcom-migration' ) . '</span>'
 			. '<span class="wpcom-migration-external-link__icon" aria-label="' . esc_attr__( '(opens in a new tab)', 'wpcom-migration' ) . '">' . ( is_rtl() ? '&#8598;' : '&#8599;' ) . '</span>'
 			. '</a></p>';
+
+		if ( $offer_key ) {
+			echo '<p class="wpcom-migration-description">'
+				. '<a class="wpcom-migration-text-link" href="' . esc_url( Key_Page::page_url() ) . '">' . esc_html__( 'Add Migration Key', 'wpcom-migration' ) . '</a>'
+				. '</p>';
+		}
 	}
 
 	/**

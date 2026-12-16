@@ -26,8 +26,8 @@ use WP_REST_Server;
  * asking again.
  *
  * Everything in the answer is display data. Only the fields the screen shows
- * are kept, text is escaped where it's printed, and links are kept only when
- * they lead to WordPress.com over https.
+ * are kept, text is kept as plain text and escaped where it's printed, and
+ * links are kept only when they lead to WordPress.com over https.
  */
 class Migration_Status {
 
@@ -127,6 +127,20 @@ class Migration_Status {
 	 * @var int
 	 */
 	const MAX_STEPS = 30;
+
+	/**
+	 * Most characters kept of a step's label.
+	 *
+	 * @var int
+	 */
+	const MAX_LABEL_LENGTH = 100;
+
+	/**
+	 * Most characters kept of a message: the progress message, or the error.
+	 *
+	 * @var int
+	 */
+	const MAX_MESSAGE_LENGTH = 300;
 
 	/**
 	 * Script handle for migration-status.js.
@@ -335,12 +349,32 @@ class Migration_Status {
 	 * @return array{step: string, percent: string}
 	 */
 	public static function progress_formats() {
+		$step    = 'Step %1$d of %2$d: %3$s';
+		$percent = '%1$d%% · %2$s';
+
 		return array(
 			/* translators: 1: the current step's number, 2: how many steps there are, 3: the current step, such as "Copying your site". */
-			'step'    => __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ),
+			'step'    => self::checked_format( __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), $step, 3 ),
 			/* translators: 1: how far along the migration is, as a percent, 2: the current step, such as "Step 2 of 3: Copying your site". */
-			'percent' => __( '%1$d%% · %2$s', 'wpcom-migration' ),
+			'percent' => self::checked_format( __( '%1$d%% · %2$s', 'wpcom-migration' ), $percent, 2 ),
 		);
+	}
+
+	/**
+	 * A translated format when every placeholder in it is %%, or %1$d or
+	 * %1$s up to the values it gets, else the untranslated one. Another
+	 * placeholder would make sprintf() throw on PHP 8, and the screen break,
+	 * and the script can't fill it either.
+	 *
+	 * @param string $translated The translated format.
+	 * @param string $original   The untranslated format.
+	 * @param int    $count      How many values it gets, up to 9.
+	 * @return string
+	 */
+	private static function checked_format( $translated, $original, $count ) {
+		$rest = preg_replace( '/%%|%[1-' . $count . ']\$[ds]/', '', $translated );
+
+		return is_string( $rest ) && false === strpos( $rest, '%' ) ? $translated : $original;
 	}
 
 	/**
@@ -547,9 +581,9 @@ class Migration_Status {
 
 		return array(
 			'state'             => $answer['state'],
-			'message'           => self::text( $answer['progress'] ?? null, 'message' ),
+			'message'           => self::text( $answer['progress'] ?? null, 'message', self::MAX_MESSAGE_LENGTH ),
 			'progress'          => self::trim_progress( $answer['progress'] ?? null ),
-			'error'             => self::text( $answer['error'] ?? null, 'message' ),
+			'error'             => self::text( $answer['error'] ?? null, 'message', self::MAX_MESSAGE_LENGTH ),
 			'findings'          => $findings,
 			'connection_failed' => $connection_failed,
 			'manage_url'        => self::link( $answer['site'] ?? null, 'manage_url' ),
@@ -581,7 +615,7 @@ class Migration_Status {
 		$steps = array();
 		if ( isset( $progress['steps'] ) && is_array( $progress['steps'] ) && count( $progress['steps'] ) <= self::MAX_STEPS ) {
 			foreach ( $progress['steps'] as $step ) {
-				$label = self::text( $step, 'label' );
+				$label = self::text( $step, 'label', self::MAX_LABEL_LENGTH );
 				if ( '' === $label ) {
 					// A step without a label can't be shown, nor the ones
 					// counted after it.
@@ -606,18 +640,33 @@ class Migration_Status {
 	}
 
 	/**
-	 * A field's text, on one line, or '' when it isn't a string.
+	 * A field's text, as plain text on one line, or '' when it isn't a string
+	 * or isn't valid UTF-8. Tags are stripped, but characters such as < and &
+	 * are kept as they are, not as entities: the screen escapes the text
+	 * where it prints it, and the script puts it in as text.
 	 *
-	 * @param mixed  $fields An array of fields, or anything else.
-	 * @param string $key    The field.
+	 * Answers kept by #37 and #38 hold entities, such as &lt;, which the script
+	 * shows as written until they run out.
+	 *
+	 * @param mixed    $fields An array of fields, or anything else.
+	 * @param string   $key    The field.
+	 * @param int|null $max    Most characters kept, with an ellipsis in place
+	 *                         of the rest, or null for no limit.
 	 * @return string
 	 */
-	private static function text( $fields, $key ) {
+	private static function text( $fields, $key, $max = null ) {
 		if ( ! is_array( $fields ) || ! isset( $fields[ $key ] ) || ! is_string( $fields[ $key ] ) ) {
 			return '';
 		}
 
-		return sanitize_text_field( $fields[ $key ] );
+		$text = wp_check_invalid_utf8( $fields[ $key ] );
+		$text = trim( (string) preg_replace( '/[\s\x00-\x1f\x7f]+/u', ' ', wp_strip_all_tags( $text ) ) );
+
+		if ( null !== $max && mb_strlen( $text, 'UTF-8' ) > $max ) {
+			$text = rtrim( mb_substr( $text, 0, $max - 1, 'UTF-8' ) ) . "\u{2026}";
+		}
+
+		return $text;
 	}
 
 	/**

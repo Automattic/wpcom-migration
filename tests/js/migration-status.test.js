@@ -364,3 +364,33 @@ test( 'on a screen without a progress bar, an answer with steps changes nothing'
 	assert.equal( page.reloads, 0 );
 	assert.equal( page.timers.length, 1 );
 } );
+
+test( 'a translation with a placeholder it has no value for leaves it as it is', async () => {
+	const page = load( {
+		config: { ...CONFIG, formats: { step: '%4$s %3$s %0$d', percent: '%1$d%% %9$s · %2$s' } },
+		respond: answer( { state: 'running', message: '', steps: STEPS, step: 2, percent: 42, poll_after: 5 } ),
+		bar: true,
+	} );
+	await page.tick();
+	assert.equal( page.bar.attributes[ 'aria-valuetext' ], '42% %9$s · %4$s Copying files %0$d' );
+	assert.equal( page.timers.length, 1 );
+} );
+
+test( 'shows text with < and & as written', async () => {
+	const page = load( {
+		config: CONFIG,
+		respond: answer( {
+			state: 'running',
+			message: 'Copying 1 < 2 & <b>media</b>',
+			steps: [ 'Tom & Jerry <3' ],
+			step: 1,
+			percent: null,
+			poll_after: 5,
+		} ),
+		bar: true,
+	} );
+	await page.tick();
+	assert.equal( page.progress.textContent, 'Copying 1 < 2 & <b>media</b>' );
+	assert.equal( page.list.children[ 0 ].textContent, 'Tom & Jerry <3' );
+	assert.equal( page.bar.attributes[ 'aria-valuetext' ], 'Step 1 of 1: Tom & Jerry <3' );
+} );

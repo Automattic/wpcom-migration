@@ -23,10 +23,14 @@
 	var list = document.querySelector( '.wpcom-migration-steps' );
 
 	// Fills %1$d-style placeholders, and %% as a percent sign, in one pass:
-	// the values put in aren't read as placeholders.
+	// the values put in aren't read as placeholders. A placeholder with no
+	// value, as in a bad translation, is left as it is.
 	function format( template, values ) {
-		return template.replace( /%(\d)\$[ds]|%%/g, function ( match, number ) {
-			return number ? String( values[ number - 1 ] ) : '%';
+		return String( template ).replace( /%(\d)\$[ds]|%%/g, function ( match, number ) {
+			if ( ! number ) {
+				return '%';
+			}
+			return number >= 1 && number <= values.length ? String( values[ number - 1 ] ) : match;
 		} );
 	}
 
