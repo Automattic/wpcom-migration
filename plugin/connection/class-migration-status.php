@@ -9,6 +9,7 @@ namespace Automattic\WPCOM_Migration;
 
 use Automattic\Jetpack\Connection\Client;
 use Automattic\WPCOM_Migration\Reprint\REST_Controller;
+use Automattic\WPCOM_Migration\Reprint\Settings_Page;
 use WP_REST_Response;
 use WP_REST_Server;
 
@@ -24,6 +25,11 @@ use WP_REST_Server;
  * stored: the next request asks again, so a slow or failed answer doesn't hide
  * the start. The screen's script, given no state, waits RETRY_AFTER before
  * asking again.
+ *
+ * A SOURCE_MISMATCH_CODE refusal means WordPress.com has an old address for
+ * this site, as after a domain change. Where a start could be offered, the
+ * screen says so and the script stops asking; elsewhere it counts as
+ * unknown. It isn't stored, so the next visit asks again.
  *
  * Everything in the answer is display data. Only the fields the screen shows
  * are kept, text is kept as plain text and escaped where it's printed, and
@@ -62,6 +68,21 @@ class Migration_Status {
 	 * @var string[]
 	 */
 	const ATTENTION_STATES = array( 'paused', 'failed' );
+
+	/**
+	 * States in which an assisted migration is still with WordPress.com's team.
+	 *
+	 * @var string[]
+	 */
+	const ASSISTED_STATES = array( 'ready', 'creating_site', 'running', 'paused', 'failed' );
+
+	/**
+	 * Error code for the status or start when WordPress.com has an old address
+	 * for this site.
+	 *
+	 * @var string
+	 */
+	const SOURCE_MISMATCH_CODE = 'migration_plugin_source_mismatch';
 
 	/**
 	 * Transient name, before the user ID, holding { status }: the trimmed
@@ -158,6 +179,13 @@ class Migration_Status {
 	private static $statuses = array();
 
 	/**
+	 * Old-address refusals seen in this request, by memo_key().
+	 *
+	 * @var array<string,bool>
+	 */
+	private static $mismatches = array();
+
+	/**
 	 * Registers the script's route.
 	 */
 	public static function init() {
@@ -187,10 +215,10 @@ class Migration_Status {
 	}
 
 	/**
-	 * Answers the script: the state, whether a start from this site is under
-	 * way, what the progress screen shows (see shown(): the message, the
-	 * steps, the current one and the percent), and when to ask again. A state of null
-	 * means unknown, or not shown here.
+	 * Answers the script: the state (null when unknown or not shown), whether
+	 * a start is under way, whether the team has it (null when unknown),
+	 * whether the old-address notice shows, the progress (see shown()), and
+	 * when to ask again.
 	 *
 	 * @return WP_REST_Response
 	 */
@@ -201,23 +229,25 @@ class Migration_Status {
 
 		return new WP_REST_Response(
 			array(
-				'state'      => null === $status ? null : $status['state'],
-				'message'    => null === $shown ? '' : $shown['message'],
-				'started'    => Connection::is_user_connected() && Migration_Start::is_started(),
-				'steps'      => $progress['steps'],
-				'step'       => $progress['step'],
-				'percent'    => $progress['percent'],
-				'poll_after' => self::poll_after( $status ),
+				'state'           => null === $status ? null : $status['state'],
+				'message'         => null === $shown ? '' : $shown['message'],
+				'started'         => Connection::is_user_connected() && Migration_Start::is_started(),
+				'assisted'        => null === $status ? null : self::is_assisted( $status ),
+				'source_mismatch' => Migration_Start::shows_source_mismatch(),
+				'steps'           => $progress['steps'],
+				'step'            => $progress['step'],
+				'percent'         => $progress['percent'],
+				'poll_after'      => self::poll_after( $status ),
 			)
 		);
 	}
 
 	/**
-	 * The current user's status of this site's migration: { state, message,
-	 * progress, error, findings, connection_failed, manage_url, blog_id,
-	 * preview, domain, poll_after }, or null
-	 * when it's unknown or not asked for. It is asked for only while the start
-	 * is switched on and the user is connected.
+	 * The current user's status of this site's migration: { state, assisted,
+	 * message, progress, error, findings, connection_failed, manage_url,
+	 * blog_id, preview, domain, poll_after }, or null when unknown or not
+	 * asked for. Asked only while the start is on and the user is connected.
+	 * A status stored before #43 has no assisted key; see is_assisted().
 	 *
 	 * @return array|null
 	 */
@@ -228,10 +258,38 @@ class Migration_Status {
 
 		$key = self::memo_key();
 		if ( ! array_key_exists( $key, self::$statuses ) ) {
-			self::$statuses[ $key ] = self::lookup();
+			$found                    = self::lookup();
+			self::$statuses[ $key ]   = is_array( $found ) ? $found : null;
+			self::$mismatches[ $key ] = self::SOURCE_MISMATCH_CODE === $found;
 		}
 
 		return self::$statuses[ $key ];
+	}
+
+	/**
+	 * Whether WordPress.com refused the current user's status because it has
+	 * an old address for this site.
+	 *
+	 * @return bool
+	 */
+	public static function is_source_mismatch() {
+		if ( null !== self::current() ) {
+			return false;
+		}
+
+		return self::$mismatches[ self::memo_key() ] ?? false;
+	}
+
+	/**
+	 * Whether WordPress.com's team is still working on the migration, so the
+	 * screen offers no start, retry or key. Completed or cancelled assisted
+	 * migrations show like any other.
+	 *
+	 * @param array $status A status, as current() gives it.
+	 * @return bool
+	 */
+	public static function is_assisted( array $status ) {
+		return true === ( $status['assisted'] ?? false ) && in_array( $status['state'], self::ASSISTED_STATES, true );
 	}
 
 	/**
@@ -301,9 +359,10 @@ class Migration_Status {
 	 * percent is 0–100, or null when WordPress.com doesn't say; the bar then
 	 * shows the step alone.
 	 *
-	 * WordPress.com's own steps when it gives them; else steps from the
-	 * state: a start not yet set up or set up and waiting, the new site being
-	 * prepared, then the copy.
+	 * Uses WordPress.com's steps when given. Otherwise it shows the same four
+	 * steps, so the labels don't change when WordPress.com's arrive: step 1
+	 * until the migration runs, then step 2, where WordPress.com's run
+	 * begins, so the bar never goes back.
 	 *
 	 * @param array|null $status A status, as current() gives it, or null when
 	 *                           unknown.
@@ -323,20 +382,15 @@ class Migration_Status {
 		}
 
 		$state = null === $status ? 'none' : $status['state'];
-		$step  = 1;
-		if ( 'creating_site' === $state ) {
-			$step = 2;
-		} elseif ( 'running' === $state ) {
-			$step = 3;
-		}
 
 		return array(
 			'steps'   => array(
-				__( 'Getting started', 'wpcom-migration' ),
-				__( 'Preparing WordPress.com', 'wpcom-migration' ),
+				__( 'Creating your site', 'wpcom-migration' ),
+				__( 'Checking your site', 'wpcom-migration' ),
 				__( 'Copying your site', 'wpcom-migration' ),
+				__( 'Finishing up', 'wpcom-migration' ),
 			),
-			'step'    => $step,
+			'step'    => 'running' === $state ? 2 : 1,
 			'percent' => $percent,
 		);
 	}
@@ -349,32 +403,12 @@ class Migration_Status {
 	 * @return array{step: string, percent: string}
 	 */
 	public static function progress_formats() {
-		$step    = 'Step %1$d of %2$d: %3$s';
-		$percent = '%1$d%% · %2$s';
-
 		return array(
 			/* translators: 1: the current step's number, 2: how many steps there are, 3: the current step, such as "Copying your site". */
-			'step'    => self::checked_format( __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), $step, 3 ),
-			/* translators: 1: how far along the migration is, as a percent, 2: the current step, such as "Step 2 of 3: Copying your site". */
-			'percent' => self::checked_format( __( '%1$d%% · %2$s', 'wpcom-migration' ), $percent, 2 ),
+			'step'    => Settings_Page::checked_format( __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), 'Step %1$d of %2$d: %3$s', 3, true ),
+			/* translators: 1: how far along the migration is, as a percent, 2: the current step, such as "Step 2 of 4: Checking your site". */
+			'percent' => Settings_Page::checked_format( __( '%1$d%% · %2$s', 'wpcom-migration' ), '%1$d%% · %2$s', 2, true ),
 		);
-	}
-
-	/**
-	 * A translated format when every placeholder in it is %%, or %1$d or
-	 * %1$s up to the values it gets, else the untranslated one. Another
-	 * placeholder would make sprintf() throw on PHP 8, and the screen break,
-	 * and the script can't fill it either.
-	 *
-	 * @param string $translated The translated format.
-	 * @param string $original   The untranslated format.
-	 * @param int    $count      How many values it gets, up to 9.
-	 * @return string
-	 */
-	private static function checked_format( $translated, $original, $count ) {
-		$rest = preg_replace( '/%%|%[1-' . $count . ']\$[ds]/', '', $translated );
-
-		return is_string( $rest ) && false === strpos( $rest, '%' ) ? $translated : $original;
 	}
 
 	/**
@@ -396,7 +430,7 @@ class Migration_Status {
 	 * again. Runs when a start succeeds or fails.
 	 */
 	public static function forget() {
-		unset( self::$statuses[ self::memo_key() ] );
+		unset( self::$statuses[ self::memo_key() ], self::$mismatches[ self::memo_key() ] );
 		delete_transient( self::transient() );
 	}
 
@@ -408,7 +442,8 @@ class Migration_Status {
 	public static function forget_all() {
 		global $wpdb;
 
-		self::$statuses = array();
+		self::$statuses   = array();
+		self::$mismatches = array();
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- No API deletes transients by prefix.
 		$wpdb->query(
@@ -444,11 +479,13 @@ class Migration_Status {
 	 * start is under way, when it no longer is. The screen calls it while it
 	 * renders; the script goes in the footer.
 	 *
-	 * @param string    $state   The state the screen shows: one of STATES.
-	 * @param bool|null $started Whether the screen says a start is under way,
-	 *                           or null when the screen doesn't depend on it.
+	 * @param string    $state    The state the screen shows: one of STATES.
+	 * @param bool|null $started  Whether the screen says a start is under way,
+	 *                            or null when the screen doesn't depend on it.
+	 * @param bool      $assisted Whether the screen says the team has it; the
+	 *                            script reloads when that changes.
 	 */
-	public static function enqueue_script( $state, $started = null ) {
+	public static function enqueue_script( $state, $started = null, $assisted = false ) {
 		$plugin_file = dirname( __DIR__ ) . '/wpcom_migration.php';
 		$plugin_data = get_file_data( $plugin_file, array( 'Version' => 'Version' ) );
 		$version     = '' !== $plugin_data['Version'] ? $plugin_data['Version'] : false;
@@ -470,6 +507,7 @@ class Migration_Status {
 					'started'   => $started,
 					'formats'   => self::progress_formats(),
 					'pollAfter' => self::poll_after( self::current() ),
+					'assisted'  => $assisted,
 				)
 			) . ';',
 			'before'
@@ -478,9 +516,9 @@ class Migration_Status {
 
 	/**
 	 * The stored status while it is fresh, else a fetched one. Only an answer
-	 * is stored, never a failure.
+	 * is stored, never a failure or an old-address refusal.
 	 *
-	 * @return array|null
+	 * @return array|string|null The status, SOURCE_MISMATCH_CODE, or null.
 	 */
 	private static function lookup() {
 		$stored = get_transient( self::transient() );
@@ -489,7 +527,7 @@ class Migration_Status {
 		}
 
 		$status = self::fetch();
-		if ( null !== $status ) {
+		if ( is_array( $status ) ) {
 			set_transient( self::transient(), array( 'status' => $status ), self::poll_after( $status ) );
 		}
 
@@ -499,8 +537,8 @@ class Migration_Status {
 	/**
 	 * Asks WordPress.com, as the current user.
 	 *
-	 * @return array|null The trimmed answer, or null when it is missing or not
-	 *                    understood.
+	 * @return array|string|null The trimmed answer, SOURCE_MISMATCH_CODE, or
+	 *                           null when missing or not understood.
 	 */
 	private static function fetch() {
 		$path = add_query_arg( 'source_url', rawurlencode( home_url() ), '/migration-plugin/status' );
@@ -523,8 +561,14 @@ class Migration_Status {
 		);
 		remove_filter( 'jetpack_client_verify_ssl_certs', array( Migration_Start::class, 'verify_ssl_certs' ), PHP_INT_MAX );
 
-		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+		if ( is_wp_error( $response ) ) {
 			return null;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		if ( 200 !== $code ) {
+			$error = json_decode( wp_remote_retrieve_body( $response ), true );
+			return $code >= 400 && is_array( $error ) && isset( $error['code'] ) && self::SOURCE_MISMATCH_CODE === $error['code'] ? self::SOURCE_MISMATCH_CODE : null;
 		}
 
 		return self::trim( json_decode( wp_remote_retrieve_body( $response ), true ) );
@@ -581,6 +625,8 @@ class Migration_Status {
 
 		return array(
 			'state'             => $answer['state'],
+			// Only a true bool counts.
+			'assisted'          => isset( $answer['assisted'] ) && true === $answer['assisted'],
 			'message'           => self::text( $answer['progress'] ?? null, 'message', self::MAX_MESSAGE_LENGTH ),
 			'progress'          => self::trim_progress( $answer['progress'] ?? null ),
 			'error'             => self::text( $answer['error'] ?? null, 'message', self::MAX_MESSAGE_LENGTH ),
