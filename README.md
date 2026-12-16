@@ -7,20 +7,21 @@ Source for the [Migrate to WordPress.com](https://wordpress.org/plugins/wpcom-mi
 - `plugin/` — the plugin. Most of it is the upstream BlogVault tree.
 - `plugin/reprint/` — the Reprint exporter, its screens, and the REST routes WordPress.com sets it up through.
 - `plugin/connection/` — the Jetpack connection to WordPress.com and its part of the screen.
+- `client/` — the screen's scripts, in TypeScript, built with [`@wordpress/build`](https://www.npmjs.com/package/@wordpress/build) into the plugin's `build/`.
 - `bin/` — the build and the release tooling.
 - `tests/e2e/` — Playground scenarios that boot the built plugin and drive the exporter, the screens, the routes and the connection.
 - `tests/release/` — tests for the release tooling.
 
 ## Build
 
-Needs PHP 8.2+, Composer, `rsync`, `zip`.
+Needs PHP 8.2+, Composer, Node 22.13+ with npm, `rsync`, `zip`.
 
 ```sh
 composer install      # PHPCS, WPCS
 bin/build.sh
 ```
 
-The build writes `build/wpcom-migration/` and `build/wpcom-migration.zip`. The plugin itself runs on PHP 7.4 or newer, the floor of the Jetpack packages it uses. To activate a source checkout without building, run `composer install --no-dev --working-dir=plugin` first.
+The build writes `build/wpcom-migration/` and `build/wpcom-migration.zip`. It builds `client/` into the plugin's `build/` directory, which only the built plugin has: nothing generated is committed. `composer test:client` type-checks `client/` and runs its tests, once `npm ci --prefix client --ignore-scripts` has installed its packages. The plugin itself runs on PHP 7.4 or newer, the floor of the Jetpack packages it uses. To activate a source checkout without building, run `composer install --no-dev --working-dir=plugin` first.
 
 ## How a migration works
 

@@ -9,7 +9,7 @@
 #
 # The multisite scenario runs its blueprint without a server: multisite
 # does not support custom ports, and its steps need no HTTP. Nor do the
-# start scenario's, which drive the start form handler in-process.
+# start and async-screen scenarios', which run in-process.
 #
 # Usage: tests/e2e/run.sh <built-plugin-dir>
 #   e.g. tests/e2e/run.sh build/wpcom-migration
@@ -34,7 +34,7 @@ PORT="${E2E_PORT:-9400}"
 BASE_URL="http://127.0.0.1:$PORT"
 PLAYGROUND_CLI="${PLAYGROUND_CLI:-npx --yes @wp-playground/cli@3.1.54}"
 # shellcheck disable=SC2206 # A space-separated scenario list, split on purpose.
-SCENARIOS=(${E2E_SCENARIOS:-secret no-credential screen screen-hmac provisioning-hmac provisioning-key connection start menu multisite})
+SCENARIOS=(${E2E_SCENARIOS:-secret no-credential screen screen-hmac provisioning-hmac provisioning-key connection start async-screen menu multisite})
 
 for command_name in php npx; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
@@ -97,7 +97,7 @@ for scenario in "${SCENARIOS[@]}"; do
     echo "== $scenario"
     server_log="$(mktemp)"
 
-    if [ "$scenario" = "multisite" ] || [ "$scenario" = "start" ]; then
+    if [ "$scenario" = "multisite" ] || [ "$scenario" = "start" ] || [ "$scenario" = "async-screen" ]; then
         # shellcheck disable=SC2086 # PLAYGROUND_CLI is a command line, split on purpose.
         if ! $PLAYGROUND_CLI run-blueprint \
             --site-url=http://localhost \

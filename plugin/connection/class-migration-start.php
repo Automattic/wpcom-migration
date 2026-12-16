@@ -241,8 +241,24 @@ class Migration_Start {
 			exit;
 		}
 
+		$outcome = self::attempt();
+		self::redirect_with_notice( $outcome['result'], $outcome['code'] );
+	}
+
+	/**
+	 * Starts the migration for the form handler and Migration_Start_Route.
+	 * Callers have already checked the user and nonce.
+	 *
+	 * @return array { result, code }: result is started, not_connected,
+	 *               not_offered, failed (retry may help) or refused; code is
+	 *               WordPress.com's error code for a failure, else ''.
+	 */
+	public static function attempt() {
 		if ( ! Connection::is_user_connected() ) {
-			self::redirect_with_notice( 'not_connected' );
+			return array(
+				'result' => 'not_connected',
+				'code'   => '',
+			);
 		}
 
 		// Ask WordPress.com afresh: the stored status may be a minute old, and
@@ -257,7 +273,10 @@ class Migration_Start {
 		// A post from a page loaded before the answer changed, or not from
 		// the page at all, gets the screen as it is now, and says why.
 		if ( ! self::can_start() ) {
-			self::redirect_with_notice( 'not_offered' );
+			return array(
+				'result' => 'not_offered',
+				'code'   => '',
+			);
 		}
 
 		$started = self::start();
@@ -269,7 +288,10 @@ class Migration_Start {
 		Migration_Status::forget();
 
 		if ( is_wp_error( $started ) ) {
-			self::redirect_with_notice( self::is_retryable( $started ) ? 'failed' : 'refused', $started->get_error_code() );
+			return array(
+				'result' => self::is_retryable( $started ) ? 'failed' : 'refused',
+				'code'   => (string) $started->get_error_code(),
+			);
 		}
 
 		update_option(
@@ -282,7 +304,10 @@ class Migration_Start {
 			false
 		);
 
-		self::redirect_with_notice( 'started' );
+		return array(
+			'result' => 'started',
+			'code'   => '',
+		);
 	}
 
 	/**
@@ -437,6 +462,22 @@ class Migration_Start {
 		$code   = sanitize_key( wp_unslash( $_GET[ self::CODE_QUERY_ARG ] ?? '' ) );
 		// phpcs:enable
 
+		$notice = self::notice( $result, $code );
+		if ( null === $notice ) {
+			return;
+		}
+
+		echo '<div class="notice notice-' . esc_attr( $notice['type'] ) . ' inline is-dismissible"><p>' . wp_kses_post( $notice['message'] ) . '</p></div>';
+	}
+
+	/**
+	 * The notice for a start's result.
+	 *
+	 * @param string $result The result from attempt().
+	 * @param string $code   Error code for a failure, or ''.
+	 * @return array|null { type: success|warning|error, message: escaped HTML }, or null for none.
+	 */
+	public static function notice( $result, $code ) {
 		$explained = in_array( $result, array( 'failed', 'refused' ), true ) ? self::explain_refusal( $code ) : '';
 
 		if ( '' !== $explained ) {
@@ -480,10 +521,13 @@ class Migration_Start {
 				);
 			$type = 'error';
 		} else {
-			return;
+			return null;
 		}
 
-		echo '<div class="notice notice-' . esc_attr( $type ) . ' inline is-dismissible"><p>' . wp_kses_post( $message ) . '</p></div>';
+		return array(
+			'type'    => $type,
+			'message' => $message,
+		);
 	}
 
 	/**
