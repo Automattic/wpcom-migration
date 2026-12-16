@@ -82,6 +82,9 @@ class Migration_Start_Route {
 	 * - code: WordPress.com's error code for a failure, else ''.
 	 * - message: the form handler's notice as plain text, never
 	 *   WordPress.com's own message.
+	 * - type: the notice's type: success, warning or error, or '' for none.
+	 * - actions: [ { label, url } ], the links the plain text loses, such as
+	 *   the migration key's.
 	 * - status: the status route's current answer, saving a second request.
 	 *
 	 * No credentials: WordPress.com installs the export key separately.
@@ -97,6 +100,8 @@ class Migration_Start_Route {
 				'result'  => $outcome['result'],
 				'code'    => $outcome['code'],
 				'message' => null === $notice ? '' : self::plain_text( $notice['message'] ),
+				'type'    => null === $notice ? '' : $notice['type'],
+				'actions' => null === $notice ? array() : $notice['actions'],
 				'status'  => Migration_Status::rest_status()->get_data(),
 			)
 		);

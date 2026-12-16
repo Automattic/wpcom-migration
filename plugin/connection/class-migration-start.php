@@ -29,7 +29,8 @@ use WP_Error;
  * Off until the wpcom_migration_start_enabled filter turns it on. Even then,
  * can_start() decides, for the screen and the handler alike: a user who set
  * up their new site on WordPress.com, or pasted its key, migrates to it from
- * there, as before.
+ * there, as before. can_retry() decides whether a failed migration may be
+ * started again from here.
  */
 class Migration_Start {
 
@@ -88,6 +89,30 @@ class Migration_Start {
 	 * @var string[]
 	 */
 	const RETRYABLE_CODES = array( 'source_not_ready', 'preview_site_busy', 'migration_plugin_start_in_progress', 'site_migration_already_in_progress' );
+
+	/**
+	 * Option holding the blog_id of the site on WordPress.com whose failed
+	 * migration a start didn't try again: WordPress.com tries a failed one
+	 * again once. 0 stands for a status naming no site.
+	 *
+	 * @var string
+	 */
+	const RETRY_SPENT_OPTION = 'wpcom_migration_start_retry_spent';
+
+	/**
+	 * Our code for a start WordPress.com answered with the failed migration,
+	 * not trying it again.
+	 *
+	 * @var string
+	 */
+	const RETRY_UNAVAILABLE_CODE = 'retry_unavailable';
+
+	/**
+	 * Codes whose notice links to the migration key.
+	 *
+	 * @var string[]
+	 */
+	const KEY_LINK_CODES = array( 'preview_site_unavailable', 'preview_site_blocked', Migration_Status::SOURCE_MISMATCH_CODE, self::RETRY_UNAVAILABLE_CODE );
 
 	/**
 	 * Registers the form handler.
@@ -152,18 +177,56 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether a start could be offered before asking WordPress.com: the start
-	 * is on, the host verifies keys and certificates, the user is connected,
-	 * and no migration key is stored.
+	 * Whether the current user may try a failed migration again from here:
+	 * the host allows starts, none is under way, and WordPress.com reports
+	 * this user's migration failed, not with its team, and no start has yet
+	 * been answered with it. A stored key doesn't stop it: WordPress.com
+	 * installed it for the run that failed.
+	 *
+	 * @return bool
+	 */
+	public static function can_retry() {
+		if ( ! self::host_allows() || self::is_started() ) {
+			return false;
+		}
+
+		$status = Migration_Status::current();
+		return null !== $status && 'failed' === $status['state'] && ! Migration_Status::is_assisted( $status )
+			&& ! self::is_retry_spent( $status['blog_id'] );
+	}
+
+	/**
+	 * Whether a start was already answered with a site's failed migration.
+	 *
+	 * @param int|null $blog_id The site on WordPress.com, or null for none.
+	 * @return bool
+	 */
+	private static function is_retry_spent( $blog_id ) {
+		$spent = get_option( self::RETRY_SPENT_OPTION );
+		return false !== $spent && (int) $spent === (int) $blog_id;
+	}
+
+	/**
+	 * Whether a start could be offered before asking WordPress.com:
+	 * host_allows(), and no migration key is stored.
 	 *
 	 * @return bool
 	 */
 	private static function may_offer() {
+		return self::host_allows() && '' === Key_Page::stored_key();
+	}
+
+	/**
+	 * Whether the start is on, the host verifies keys and certificates, and
+	 * the user is connected.
+	 *
+	 * @return bool
+	 */
+	private static function host_allows() {
 		return self::is_enabled()
 			&& Utils::key_auth_required()
 			&& ! (int) \Jetpack_Options::get_option( 'fallback_no_verify_ssl_certs' )
-			&& Connection::is_user_connected()
-			&& '' === Key_Page::stored_key();
+			&& Connection::is_user_connected();
 	}
 
 	/**
@@ -224,10 +287,19 @@ class Migration_Start {
 	}
 
 	/**
-	 * Deletes the record of a start. Runs on deactivation.
+	 * Deletes the record of a start.
 	 */
 	public static function forget() {
 		delete_option( self::STARTED_OPTION );
+	}
+
+	/**
+	 * Deletes the records of a start and of a spent retry. Runs on
+	 * deactivation.
+	 */
+	public static function forget_all() {
+		self::forget();
+		delete_option( self::RETRY_SPENT_OPTION );
 	}
 
 	/**
@@ -246,12 +318,15 @@ class Migration_Start {
 	}
 
 	/**
-	 * Starts the migration for the form handler and Migration_Start_Route.
-	 * Callers have already checked the user and nonce.
+	 * Starts the migration, or tries a failed one again (see can_retry()),
+	 * for the form handler and Migration_Start_Route. Callers have already
+	 * checked the user and nonce.
 	 *
 	 * @return array { result, code }: result is started, not_connected,
 	 *               not_offered, failed (retry may help) or refused; code is
-	 *               WordPress.com's error code for a failure, else ''.
+	 *               WordPress.com's error code for a failure, or
+	 *               RETRY_UNAVAILABLE_CODE when it won't try a failed one
+	 *               again, else ''.
 	 */
 	public static function attempt() {
 		if ( ! Connection::is_user_connected() ) {
@@ -272,12 +347,14 @@ class Migration_Start {
 
 		// A post from a page loaded before the answer changed, or not from
 		// the page at all, gets the screen as it is now, and says why.
-		if ( ! self::can_start() ) {
+		$retry = self::can_retry();
+		if ( ! $retry && ! self::can_start() ) {
 			return array(
 				'result' => 'not_offered',
 				'code'   => '',
 			);
 		}
+		$failed_blog_id = $retry ? Migration_Status::current()['blog_id'] : null;
 
 		$started = self::start();
 
@@ -291,6 +368,16 @@ class Migration_Start {
 			return array(
 				'result' => self::is_retryable( $started ) ? 'failed' : 'refused',
 				'code'   => (string) $started->get_error_code(),
+			);
+		}
+
+		// Answered with the failed migration: WordPress.com won't try it
+		// again, so the screen offers the key instead.
+		if ( 'failed' === $started['state'] ) {
+			update_option( self::RETRY_SPENT_OPTION, (int) ( $started['blog_id'] ?? $failed_blog_id ), false );
+			return array(
+				'result' => 'refused',
+				'code'   => self::RETRY_UNAVAILABLE_CODE,
 			);
 		}
 
@@ -314,9 +401,9 @@ class Migration_Start {
 	 * Asks WordPress.com to create the preview site and start the migration.
 	 * Asking again while a migration is under way answers with that one.
 	 *
-	 * @return array|WP_Error { blog_id } once WordPress.com has started it,
-	 *                        naming the new site, or null when it named none;
-	 *                        or why not.
+	 * @return array|WP_Error { blog_id, state } once WordPress.com answered:
+	 *                        the site it named, or null when it named none,
+	 *                        and the migration's state; or why not.
 	 */
 	public static function start() {
 		$body = array(
@@ -377,6 +464,7 @@ class Migration_Start {
 
 		return array(
 			'blog_id' => isset( $answer['site']['blog_id'] ) && is_int( $answer['site']['blog_id'] ) && $answer['site']['blog_id'] > 0 ? $answer['site']['blog_id'] : null,
+			'state'   => $answer['state'],
 		);
 	}
 
@@ -475,7 +563,10 @@ class Migration_Start {
 	 *
 	 * @param string $result The result from attempt().
 	 * @param string $code   Error code for a failure, or ''.
-	 * @return array|null { type: success|warning|error, message: escaped HTML }, or null for none.
+	 * @return array|null { type: success|warning|error, message: escaped HTML,
+	 *                    actions: [ { label, url } ] }, or null for none.
+	 *                    actions repeat the message's key link for a script,
+	 *                    which shows the message as plain text.
 	 */
 	public static function notice( $result, $code ) {
 		$explained = in_array( $result, array( 'failed', 'refused' ), true ) ? self::explain_refusal( $code ) : '';
@@ -524,9 +615,18 @@ class Migration_Start {
 			return null;
 		}
 
+		$actions = array();
+		if ( '' !== $explained && in_array( $code, self::KEY_LINK_CODES, true ) ) {
+			$actions[] = array(
+				'label' => __( 'Add Migration Key', 'wpcom-migration' ),
+				'url'   => Key_Page::page_url(),
+			);
+		}
+
 		return array(
 			'type'    => $type,
 			'message' => $message,
+			'actions' => $actions,
 		);
 	}
 
@@ -579,6 +679,15 @@ class Migration_Start {
 
 		if ( Migration_Status::SOURCE_MISMATCH_CODE === $code ) {
 			return '<strong>' . esc_html__( 'WordPress.com has an old address for this site, so it can\'t start your migration from here.', 'wpcom-migration' ) . '</strong> '
+				. sprintf(
+					/* translators: %s: a link reading "Add Migration Key". */
+					esc_html( Settings_Page::checked_format( __( 'You can still migrate by copying over the migration key: %s.', 'wpcom-migration' ), 'You can still migrate by copying over the migration key: %s.', 1 ) ),
+					Settings_Page::key_link()
+				);
+		}
+
+		if ( self::RETRY_UNAVAILABLE_CODE === $code ) {
+			return '<strong>' . esc_html__( 'WordPress.com couldn\'t try your migration again.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: a link reading "Add Migration Key". */
 					esc_html( Settings_Page::checked_format( __( 'You can still migrate by copying over the migration key: %s.', 'wpcom-migration' ), 'You can still migrate by copying over the migration key: %s.', 1 ) ),
