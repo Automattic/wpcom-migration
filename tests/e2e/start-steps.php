@@ -1411,8 +1411,12 @@ function wpcom_migration_e2e_start_step( $step ) {
 				'percent'         => null,
 				'poll_after'      => Migration_Status::MIN_TTL,
 			);
-			if ( $expected !== $response->get_data() ) {
-				throw new RuntimeException( "Step '$step': unexpected answer: " . wp_json_encode( $response->get_data() ) );
+			// The old script's fields come first; the screen's follow.
+			$data   = $response->get_data();
+			$leader = array_slice( $data, 0, count( $expected ) );
+			$follow = $data['links']['follow'];
+			if ( $leader !== $expected || 'progress' !== $data['screen'] || true !== $data['poll'] || WPCOM_MIGRATION_E2E_MANAGE_URL !== $follow ) {
+				throw new RuntimeException( "Step '$step': unexpected answer: " . wp_json_encode( $data ) );
 			}
 
 			wpcom_migration_e2e_status( 'fail' );

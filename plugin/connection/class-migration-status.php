@@ -9,6 +9,7 @@ namespace Automattic\WPCOM_Migration;
 
 use Automattic\Jetpack\Connection\Client;
 use Automattic\WPCOM_Migration\Reprint\REST_Controller;
+use Automattic\WPCOM_Migration\Reprint\Screen_State;
 use Automattic\WPCOM_Migration\Reprint\Settings_Page;
 use WP_REST_Response;
 use WP_REST_Server;
@@ -215,31 +216,15 @@ class Migration_Status {
 	}
 
 	/**
-	 * Answers the script: the state (null when unknown or not shown), whether
-	 * a start is under way, whether the team has it (null when unknown),
-	 * whether the old-address notice shows, the progress (see shown()), and
-	 * when to ask again.
+	 * Answers the scripts with Screen_State::current(): the screen and what
+	 * it shows, with the state (null when unknown), whether a start is under
+	 * way, whether the team has it, whether the old-address notice shows, the
+	 * progress (see shown()) and when to ask again.
 	 *
 	 * @return WP_REST_Response
 	 */
 	public static function rest_status() {
-		$status   = self::current();
-		$shown    = self::shown();
-		$progress = self::progress( $shown );
-
-		return new WP_REST_Response(
-			array(
-				'state'           => null === $status ? null : $status['state'],
-				'message'         => null === $shown ? '' : $shown['message'],
-				'started'         => Connection::is_user_connected() && Migration_Start::is_started(),
-				'assisted'        => null === $status ? null : self::is_assisted( $status ),
-				'source_mismatch' => Migration_Start::shows_source_mismatch(),
-				'steps'           => $progress['steps'],
-				'step'            => $progress['step'],
-				'percent'         => $progress['percent'],
-				'poll_after'      => self::poll_after( $status ),
-			)
-		);
+		return new WP_REST_Response( Screen_State::current() );
 	}
 
 	/**
