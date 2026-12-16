@@ -1,5 +1,5 @@
 /**
- * The status route's response and which screen it calls for.
+ * The status route's answer: the screen the server chose and what it shows.
  */
 import apiFetch from '@wordpress/api-fetch';
 
@@ -8,6 +8,11 @@ import apiFetch from '@wordpress/api-fetch';
  * Migration_Screen::STATUS_PATH.
  */
 export const STATUS_PATH = '/wpcom-migration/v1/migration/status';
+
+/**
+ * The start route's apiFetch path.
+ */
+export const START_PATH = '/wpcom-migration/v1/migration/start';
 
 export type MigrationState =
 	| 'none'
@@ -20,55 +25,96 @@ export type MigrationState =
 	| 'cancelled';
 
 /**
- * GET wpcom-migration/v1/migration/status response. A null state is unknown
- * or not shown here.
+ * Screens this script draws. Mirrors Screen_State::DRAWN_IN_BROWSER; the
+ * server draws the rest.
  */
-export interface MigrationStatus {
+export const DRAWN_SCREENS = [
+	'start',
+	'started',
+	'progress',
+	'ready',
+	'attention',
+	'preview',
+	'expired',
+	'kept',
+	'completed',
+	'assisted',
+	'source_mismatch',
+] as const;
+
+export type DrawnScreen = ( typeof DRAWN_SCREENS )[ number ];
+
+export type ScreenId = DrawnScreen | 'set_up' | 'continue' | 'key_added' | 'connect' | 'refused';
+
+/**
+ * Screen_State::current(), as the status route answers it.
+ */
+export interface ScreenData {
 	state: MigrationState | null;
 	message: string;
 	started: boolean;
-	/** Whether WordPress.com's team has the migration; null when unknown. */
 	assisted: boolean | null;
-	/** Whether WordPress.com has an old address for this site. */
 	source_mismatch: boolean;
 	steps: string[];
 	step: number;
 	percent: number | null;
 	poll_after: number;
+	screen: ScreenId;
+	/** Whether WordPress.com's status was had. */
+	known: boolean;
+	/** Whether the screen asks again while it shows. */
+	poll: boolean;
+	can_retry: boolean;
+	/** The Migrate form's fields, for when the start route refuses the browser. */
+	start_form: { url: string; action: string; nonce: string } | null;
+	key: {
+		url: string;
+		button: '' | 'add' | 'manage' | 'instead';
+		/** Whether to show the quiet link to the key. */
+		link: boolean;
+		stored: boolean;
+	};
+	links: {
+		continue: string;
+		follow: string;
+		preview: string;
+		connect: string;
+		site: string;
+	};
+	error: string;
+	findings: string[];
+	connection_failed: boolean;
+	/** The preview's last day, formatted, or ''. */
+	expires: string;
+	domain: string;
+	/** Whether the migration goes into a preview site. */
+	into_preview: boolean;
 }
 
-export type Screen = 'start' | 'progress' | 'completed' | 'attention' | 'unknown';
+export interface NoticeAction {
+	label: string;
+	url: string;
+}
 
 /**
- * Picks the screen for a status. A start under way shows progress whatever
- * the state. An assisted migration or an old address has no screen here yet,
- * so the server screen stays.
- *
- * @param status The route's response.
- * @return The screen.
+ * POST wpcom-migration/v1/migration/start response.
  */
-export function screenFor( status: MigrationStatus ): Screen {
-	if ( status.assisted === true || status.source_mismatch ) {
-		return 'unknown';
-	}
+export interface StartAnswer {
+	result: string;
+	code: string;
+	message: string;
+	type: '' | 'success' | 'warning' | 'error';
+	actions: NoticeAction[];
+	status: ScreenData;
+}
 
-	if ( status.started || status.state === 'creating_site' || status.state === 'running' ) {
-		return 'progress';
-	}
-
-	switch ( status.state ) {
-		case 'none':
-		case 'cancelled':
-		case 'ready':
-			return 'start';
-		case 'paused':
-		case 'failed':
-			return 'attention';
-		case 'completed':
-			return 'completed';
-		default:
-			return 'unknown';
-	}
+/**
+ * Whether this script draws a screen.
+ *
+ * @param screen A screen id from the server.
+ */
+export function isDrawn( screen: unknown ): screen is DrawnScreen {
+	return ( DRAWN_SCREENS as readonly unknown[] ).includes( screen );
 }
 
 /**
@@ -76,6 +122,6 @@ export function screenFor( status: MigrationStatus ): Screen {
  *
  * @return The route's response.
  */
-export function fetchStatus(): Promise< MigrationStatus > {
-	return apiFetch< MigrationStatus >( { path: STATUS_PATH } );
+export function fetchStatus(): Promise< ScreenData > {
+	return apiFetch< ScreenData >( { path: STATUS_PATH } );
 }

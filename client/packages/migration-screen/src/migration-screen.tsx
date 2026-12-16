@@ -1,78 +1,220 @@
 /**
- * Renders the migration's state from one status. Polling, starting and the
- * full screens come later.
+ * The migration screen: draws the screen the server chose, starts the
+ * migration, and asks again while the screen calls for it.
  */
-import { Notice, ProgressBar, Spinner } from '@wordpress/components';
+import { Notice } from '@wordpress/components';
+import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { screenFor, type MigrationStatus } from './status';
+import { request } from './api';
+import { backOff, Poller } from './poller';
+import { stepText } from './progress';
+import { Screen, type Busy } from './screens';
+import { isDrawn, START_PATH, STATUS_PATH, type DrawnScreen, type NoticeAction, type ScreenData, type StartAnswer } from './status';
 
-export interface MigrationScreenProps {
-	status: MigrationStatus;
+/**
+ * Query arguments the server's start notice reads. Mirror
+ * Migration_Start::NOTICE_QUERY_ARG and CODE_QUERY_ARG.
+ */
+const NOTICE_QUERY_ARG = 'wpcom_migration_start_notice';
+const CODE_QUERY_ARG = 'wpcom_migration_start_code';
+
+/**
+ * Leaving the page, kept apart so tests can watch it.
+ */
+export const browser = {
+	reload: () => window.location.reload(),
+	assign: ( url: string ) => window.location.assign( url ),
+	submit: ( form: HTMLFormElement ) => form.submit(),
+};
+
+interface NoticeData {
+	type: 'success' | 'warning' | 'error' | 'info';
+	message: string;
+	actions: NoticeAction[];
 }
 
-export function MigrationScreen( { status }: MigrationScreenProps ) {
-	const screen = screenFor( status );
+export interface MigrationScreenProps {
+	initial: ScreenData & { screen: DrawnScreen };
+}
+
+export function MigrationScreen( { initial }: MigrationScreenProps ) {
+	const [ data, setData ] = useState( initial );
+	const [ notice, setNotice ] = useState< NoticeData | null >( null );
+	const [ busy, setBusy ] = useState< Busy >( null );
+	const [ attempt, setAttempt ] = useState( 0 );
+	const failures = useRef( 0 );
+	const latest = useRef( initial );
+	latest.current = data;
+
+	const ask = useCallback( async ( isCurrent: () => boolean ): Promise< number | null > => {
+		const outcome = await request< ScreenData >( { path: STATUS_PATH } );
+		if ( ! isCurrent() ) {
+			return null;
+		}
+
+		if ( outcome.kind === 'ok' ) {
+			failures.current = 0;
+			const answer = outcome.data;
+			// Without WordPress.com's answer the screen stays as it is.
+			if ( ! answer || answer.known !== true ) {
+				return answer?.poll_after ?? latest.current.poll_after;
+			}
+			if ( ! isDrawn( answer.screen ) ) {
+				browser.reload();
+				return null;
+			}
+			// A start's notice belongs to the screen it led to.
+			if ( answer.screen !== latest.current.screen ) {
+				setNotice( null );
+			}
+			setData( answer as MigrationScreenProps[ 'initial' ] );
+			return answer.poll ? answer.poll_after : null;
+		}
+
+		if ( outcome.kind === 'error' ) {
+			failures.current++;
+			return backOff( latest.current.poll_after, failures.current );
+		}
+
+		// Refused even after a fresh nonce, or the route is gone: asking again
+		// would get the same.
+		setNotice( {
+			type: 'warning',
+			message: __( 'Refresh this page to see the latest on your migration.', 'wpcom-migration' ),
+			actions: [],
+		} );
+		return null;
+	}, [] );
+
+	const poller = useRef< Poller | null >( null );
+	if ( poller.current === null ) {
+		poller.current = new Poller( ask );
+	}
+
+	useEffect( () => {
+		const chain = poller.current!;
+		if ( initial.poll ) {
+			chain.schedule( initial.poll_after );
+		}
+		return () => chain.stop();
+	}, [ initial ] );
+
+	const start = useCallback( async ( kind: 'start' | 'retry' ) => {
+		const chain = poller.current!;
+		chain.stop();
+		setBusy( kind );
+		setNotice( null );
+
+		const outcome = await request< StartAnswer >( { path: START_PATH, method: 'POST' } );
+		setBusy( null );
+
+		if ( outcome.kind === 'forbidden' ) {
+			// As for admins signed in without WordPress's cookie: the form
+			// handler takes it from here.
+			if ( postForm( latest.current.start_form ) ) {
+				return;
+			}
+		}
+
+		if ( outcome.kind !== 'ok' ) {
+			let code = outcome.kind === 'forbidden' ? outcome.code || 'http_403' : 'http_404';
+			if ( outcome.kind === 'error' ) {
+				code = outcome.status ? `http_${ outcome.status }` : 'fetch_error';
+			}
+			setNotice( {
+				type: 'error',
+				message:
+					__( 'The migration could not start.', 'wpcom-migration' ) +
+					' ' +
+					/* translators: %s: error code. */
+					sprintf( __( 'Error code: %s. Try again in a moment.', 'wpcom-migration' ), code ),
+				actions: [],
+			} );
+			if ( latest.current.poll ) {
+				chain.schedule( latest.current.poll_after );
+			}
+			return;
+		}
+
+		const answer = outcome.data;
+		const status = answer.status;
+		if ( ! status || ! isDrawn( status.screen ) ) {
+			// The server draws that screen, with the notice.
+			const url = new URL( window.location.href );
+			url.searchParams.set( NOTICE_QUERY_ARG, answer.result );
+			if ( answer.code ) {
+				url.searchParams.set( CODE_QUERY_ARG, answer.code );
+			}
+			browser.assign( url.toString() );
+			return;
+		}
+
+		if ( answer.message ) {
+			setNotice( {
+				type: answer.type || 'error',
+				message: answer.message,
+				actions: Array.isArray( answer.actions ) ? answer.actions : [],
+			} );
+		}
+		failures.current = 0;
+		setAttempt( ( value ) => value + 1 );
+		setData( status as MigrationScreenProps[ 'initial' ] );
+		if ( status.poll ) {
+			chain.schedule( status.poll_after );
+		}
+	}, [] );
+
+	const onStart = useCallback( () => void start( 'start' ), [ start ] );
+	const onRetry = useCallback( () => void start( 'retry' ), [ start ] );
+
+	const announced = data.screen === 'started' || data.screen === 'progress' ? stepText( data ) : '';
 
 	return (
-		<div className="wpcom-migration-screen" data-screen={ screen }>
-			<ScreenBody status={ status } screen={ screen } />
+		<div className="wpcom-migration-screen" data-screen={ data.screen }>
+			{ notice && (
+				<Notice
+					status={ notice.type }
+					onRemove={ () => setNotice( null ) }
+					actions={ notice.actions.map( ( action ) => ( { label: action.label, url: action.url } ) ) }
+				>
+					{ notice.message }
+				</Notice>
+			) }
+			<Screen data={ data } busy={ busy } attempt={ attempt } onStart={ onStart } onRetry={ onRetry } />
+			{ /* Says the step once it changes; the bar's text says it too. */ }
+			<div className="screen-reader-text" aria-live="polite" aria-atomic="true">
+				{ announced }
+			</div>
 		</div>
 	);
 }
 
-function ScreenBody( { status, screen }: { status: MigrationStatus; screen: ReturnType< typeof screenFor > } ) {
-	if ( screen === 'progress' ) {
-		const label = status.steps[ status.step - 1 ] ?? '';
-		return (
-			<>
-				<ProgressBar value={ status.percent ?? undefined } />
-				{ label && (
-					<p>
-						{ sprintf(
-							/* translators: 1: the current step's number, 2: how many steps there are, 3: the current step, such as "Copying your site". */
-							__( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ),
-							status.step,
-							status.steps.length,
-							label
-						) }
-					</p>
-				) }
-				{ status.message && <p>{ status.message }</p> }
-			</>
-		);
+/**
+ * Posts the Migrate form the server renders, as a fallback.
+ *
+ * @param form Its fields, or null when the screen has none.
+ * @return Whether it was posted.
+ */
+function postForm( form: ScreenData[ 'start_form' ] ): boolean {
+	if ( ! form ) {
+		return false;
 	}
 
-	if ( screen === 'attention' ) {
-		return (
-			<Notice status="warning" isDismissible={ false }>
-				{ __( 'Your migration has stopped and needs your attention.', 'wpcom-migration' ) }
-			</Notice>
-		);
+	const element = document.createElement( 'form' );
+	element.method = 'post';
+	element.action = form.url;
+	element.hidden = true;
+	for ( const [ name, value ] of [
+		[ 'action', form.action ],
+		[ '_wpnonce', form.nonce ],
+	] ) {
+		const input = document.createElement( 'input' );
+		input.type = 'hidden';
+		input.name = name;
+		input.value = value;
+		element.appendChild( input );
 	}
-
-	if ( screen === 'completed' ) {
-		return (
-			<Notice status="success" isDismissible={ false }>
-				{ __( 'Your migration is complete. Your site is on WordPress.com.', 'wpcom-migration' ) }
-			</Notice>
-		);
-	}
-
-	if ( screen === 'start' ) {
-		return (
-			<p>
-				{ __(
-					'WordPress.com copies your posts, pages, media, themes, plugins, and settings into a free preview site. This site will stay online while we copy it.',
-					'wpcom-migration'
-				) }
-			</p>
-		);
-	}
-
-	return (
-		<p>
-			<Spinner />
-			{ __( 'Checking on your migration…', 'wpcom-migration' ) }
-		</p>
-	);
+	document.body.appendChild( element );
+	browser.submit( element );
+	return true;
 }
