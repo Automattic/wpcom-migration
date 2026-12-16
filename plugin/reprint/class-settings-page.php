@@ -154,6 +154,21 @@ class Settings_Page {
 		}
 
 		self::enqueue_styles( $this->plugin_file );
+
+		if ( self::draws_in_browser() ) {
+			\Automattic\WPCOM_Migration\Migration_Screen::enqueue();
+		}
+	}
+
+	/**
+	 * Whether the script built from client/ draws the screen in the
+	 * browser, over what the server renders; see Migration_Screen.
+	 *
+	 * @return bool
+	 */
+	private static function draws_in_browser() {
+		return class_exists( \Automattic\WPCOM_Migration\Migration_Screen::class )
+			&& \Automattic\WPCOM_Migration\Migration_Screen::is_active();
 	}
 
 	/**
@@ -218,7 +233,15 @@ class Settings_Page {
 		<div class="wpcom-migration-container">
 			<main class="wpcom-migration-content">
 				<h1><?php esc_html_e( 'Migrate your site to WordPress.com', 'wpcom-migration' ); ?></h1>
-				<?php $this->render_body(); ?>
+				<?php
+				if ( self::draws_in_browser() ) {
+					\Automattic\WPCOM_Migration\Migration_Screen::open_container();
+					$this->render_body();
+					\Automattic\WPCOM_Migration\Migration_Screen::close_container();
+				} else {
+					$this->render_body();
+				}
+				?>
 			</main>
 		</div>
 		<?php

@@ -31,12 +31,23 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          tools: composer
+          tools: composer, wp-cli
           coverage: none
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
       - name: Install tooling
         run: composer install --no-interaction --no-progress
       - name: Build
         run: bin/build.sh
+      # WordPress.org makes the plugin's translation template the same way:
+      # the screen's strings must come out of the built script.
+      - name: Check the screen's strings can be translated
+        run: |
+          wp i18n make-pot build/wpcom-migration "$RUNNER_TEMP/wpcom-migration.pot" --domain=wpcom-migration --exclude=vendor --skip-audit
+          grep -q '^#: build/scripts/migration-screen/index.js:' "$RUNNER_TEMP/wpcom-migration.pot"
       - uses: actions/upload-artifact@v7
         with:
           name: wpcom-migration
@@ -84,6 +95,25 @@ jobs:
       - run: composer install --no-interaction --no-progress
       - run: composer lint
       - run: composer lint:php:compat
+
+  client:
+    name: Client tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install the client's packages
+        run: npm ci --prefix client --no-audit --no-fund
+      - name: Type-check
+        run: npm run --prefix client typecheck
+      - name: Test
+        run: npm test --prefix client
 
   e2e:
     name: Playground e2e

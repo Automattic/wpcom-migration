@@ -9,7 +9,9 @@
 use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Connection;
 use Automattic\WPCOM_Migration\Continue_Url;
+use Automattic\WPCOM_Migration\Migration_Screen;
 use Automattic\WPCOM_Migration\Migration_Start;
+use Automattic\WPCOM_Migration\Migration_Start_Route;
 use Automattic\WPCOM_Migration\Migration_Status;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -43,6 +45,13 @@ add_action( 'jetpack_user_authorized', array( Migration_Status::class, 'forget' 
 
 // The screen's script asks this route whether the migration's state changed.
 Migration_Status::init();
+
+// The screen drawn in the browser starts the migration through this route.
+Migration_Start_Route::init();
+
+// Registers the script that draws the screen in the browser, in a plugin
+// built with it. Off unless wpcom_migration_async_screen turns it on.
+Migration_Screen::init();
 
 // Leaving the plugin leaves the connection, and forgets every user's stored
 // status and any destinations earlier versions stored. Not
