@@ -16,8 +16,7 @@ on:
         type: string
         default: ''
 
-# Reads the repository and nothing else. Uploading and downloading the
-# workflow's own artifacts needs no permission.
+# Read-only. The workflow's own artifacts need no extra permission.
 permissions:
   contents: read
 
@@ -41,15 +40,15 @@ jobs:
           coverage: none
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # No cache: the release ZIP is built from packages npm fetches
-          # afresh, never from a cache another run wrote.
+          # No cache: the release ZIP is built only from freshly fetched
+          # packages.
           node-version: '24'
       - name: Install tooling
         run: composer install --no-interaction --no-progress
       - name: Build
         run: bin/build.sh
-      # WordPress.org makes the plugin's translation template the same way:
-      # the screen's strings must come out of the built script.
+      # WordPress.org builds the translation template this way, so the
+      # screen's strings must be found in the built script.
       - name: Check the screen's strings can be translated
         run: |
           wp i18n make-pot build/wpcom-migration "$RUNNER_TEMP/wpcom-migration.pot" --domain=wpcom-migration --exclude=vendor --skip-audit

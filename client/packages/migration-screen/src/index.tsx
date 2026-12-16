@@ -1,6 +1,5 @@
 /**
- * Mounts the migration screen into the plugin's admin page, where the page
- * has the container for it.
+ * Entry point: mounts the screen if the page has its container.
  */
 import { CONTAINER_ID, mount } from './mount';
 

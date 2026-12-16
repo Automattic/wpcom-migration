@@ -45,7 +45,7 @@ add_action( 'jetpack_user_authorized', array( Migration_Status::class, 'forget' 
 // The screen's script asks this route whether the migration's state changed.
 Migration_Status::init();
 
-// The screen drawn in the browser starts the migration through this route.
+// The screen's script starts the migration through this route.
 Migration_Start_Route::init();
 
 // Leaving the plugin leaves the connection, and forgets every user's stored

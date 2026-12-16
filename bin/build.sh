@@ -2,10 +2,9 @@
 #
 # Builds the shippable plugin tree and ZIP from plugin/ and client/.
 #
-# The plugin is copied to a temporary staging directory, with the screen's
-# scripts that @wordpress/build builds from client/ as its build/, the
-# autoload manifest is checked there, and the result lands in build/. The
-# source tree is never rewritten.
+# The plugin and the screen's scripts built from client/ are copied to a
+# temporary staging directory, the autoload manifest is checked there, and
+# the result lands in build/. The source tree is never rewritten.
 #
 # Usage: bin/build.sh
 #
@@ -31,11 +30,10 @@ composer install \
     --no-progress \
     --working-dir="$PLUGIN_SRC"
 
-# The screen's scripts: @wordpress/build writes client/build/, with the PHP
-# that registers them. client/.npmrc makes npm refuse a Node older than
-# client/package.json's engines asks for, which @wordpress/build needs.
-# Without install scripts: the build needs none, and none of the packages
-# runs code here before the build does.
+# Build the screen's scripts and their registration PHP into client/build/.
+# client/.npmrc makes npm refuse a Node older than the engines field.
+# --ignore-scripts: the build needs no install scripts, so no package gets
+# to run code here.
 if ! npm ci --prefix "$CLIENT_DIR" --ignore-scripts --no-audit --no-fund; then
     echo "Error: installing client/'s packages failed. The build needs Node $(node -p 'require(process.argv[1]).engines.node' "$CLIENT_DIR/package.json"); this is $(node --version)." >&2
     exit 1
@@ -52,8 +50,8 @@ rsync -a \
     --exclude '.DS_Store' \
     "$PLUGIN_SRC/" "$STAGING/$SLUG/"
 
-# Without source maps. The unminified index.js ships with the minified one:
-# `wp i18n make-pot` reads strings from it, and skips *.min.js.
+# No source maps. The unminified index.js ships too: `wp i18n make-pot`
+# skips *.min.js.
 rsync -a \
     --exclude '*.map' \
     "$CLIENT_DIR/build/" "$STAGING/$SLUG/build/"

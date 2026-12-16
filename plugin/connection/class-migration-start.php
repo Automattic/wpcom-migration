@@ -82,19 +82,17 @@ class Migration_Start {
 	const TIMEOUT = 30;
 
 	/**
-	 * Option holding the lock a start takes, so only one start from this
-	 * site, by anyone, runs at a time: "<time taken>:<random token>". Never
-	 * autoloaded, and only ever read and written in the table itself, so
-	 * no cache, persistent or not, can show a stale copy.
+	 * Option holding the start lock, "<time taken>:<random token>", so only
+	 * one start per site runs at a time. Read and written straight in the
+	 * table, bypassing the object cache, so no stale copy is ever seen.
 	 *
 	 * @var string
 	 */
 	const LOCK_OPTION = 'wpcom_migration_start_lock';
 
 	/**
-	 * Seconds after which a lock is taken to belong to a start that died
-	 * without releasing it, and another start may take it over. Longer than
-	 * a start can take: its status, destination and start requests.
+	 * Seconds after which the start lock counts as abandoned and may be
+	 * taken over. Longer than a start's three requests can take.
 	 *
 	 * @var int
 	 */
@@ -233,20 +231,17 @@ class Migration_Start {
 	}
 
 	/**
-	 * Starts the migration for the current user, who may migrate the site
-	 * and sent a valid nonce, while the start is switched on: the form
-	 * handler's work, and the REST route's. See Migration_Start_Route.
+	 * Starts the migration for the form handler and Migration_Start_Route.
+	 * Callers have already checked the user and nonce.
 	 *
-	 * One start at a time, from this site: between asking WordPress.com
-	 * whether a start is offered and recording one, a second start, from
-	 * another tab or another administrator, would reach WordPress.com too.
-	 * A start that finds another running gets already_starting, and sends
-	 * WordPress.com nothing.
+	 * Holds the start lock throughout, so a second start from another tab or
+	 * administrator can't also reach WordPress.com before the first is
+	 * recorded; it gets already_starting instead.
 	 *
 	 * @return array { result, code }: result is started, not_connected,
-	 *               not_offered, already_starting (trying again shortly
-	 *               may help), failed (trying again may help) or refused;
-	 *               code is WordPress.com's error code for a failure, else ''.
+	 *               not_offered, already_starting (retry shortly), failed
+	 *               (retry may help) or refused; code is WordPress.com's
+	 *               error code for a failure, else ''.
 	 */
 	public static function attempt() {
 		$lock = self::lock();
@@ -265,13 +260,12 @@ class Migration_Start {
 	}
 
 	/**
-	 * Takes the start's lock: adds it, or takes over one older than
-	 * LOCK_TTL. Not add_option(): it inserts with ON DUPLICATE KEY UPDATE,
-	 * so two starts at once could both succeed. Here the table decides:
-	 * the insert adds a row only if there is none, and a takeover replaces
-	 * only the stale value it read, so of two starts at once, one wins.
-	 * When the insert finds a lock that is gone by the time it is read, its
-	 * holder released it in between, so the insert is tried once more.
+	 * Takes the start lock, or takes over one older than LOCK_TTL.
+	 *
+	 * Uses INSERT IGNORE because add_option() upserts and isn't atomic, so
+	 * two starts could both win. A takeover is a compare-and-swap on the
+	 * stale value, so only one of two racing starts gets it. If the lock
+	 * vanishes between the insert and the read, the insert is retried once.
 	 *
 	 * @return string The lock's value, to release it with, or '' when
 	 *                another start holds it.
@@ -279,8 +273,8 @@ class Migration_Start {
 	private static function lock() {
 		global $wpdb;
 
-		// Not wp_generate_password(): sites can filter it through
-		// `random_password`, and the token only has to be unique.
+		// Not wp_generate_password(): it's filterable, and this only needs
+		// to be unique.
 		$value  = time() . ':' . bin2hex( random_bytes( 6 ) );
 		$insert = $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::LOCK_OPTION, $value );
 		$select = $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK_OPTION );
@@ -305,10 +299,9 @@ class Migration_Start {
 	}
 
 	/**
-	 * Releases the start's lock, if it is still the one lock() took: after
-	 * LOCK_TTL, another start may have taken it over.
+	 * Releases the start lock unless another start has since taken it over.
 	 *
-	 * @param string $value The lock's value, as lock() gave it.
+	 * @param string $value The value lock() returned.
 	 */
 	private static function unlock( $value ) {
 		global $wpdb;
@@ -318,8 +311,7 @@ class Migration_Start {
 	}
 
 	/**
-	 * Deletes the record of a start and the start's lock. Runs on
-	 * deactivation.
+	 * On deactivation, deletes the started marker and the start lock.
 	 */
 	public static function deactivate() {
 		self::forget();
@@ -327,9 +319,9 @@ class Migration_Start {
 	}
 
 	/**
-	 * The work of attempt(), under its lock.
+	 * Does attempt()'s work while it holds the start lock.
 	 *
-	 * @return array { result, code }, as attempt() gives it.
+	 * @return array { result, code }, as attempt() returns.
 	 */
 	private static function attempt_locked() {
 		if ( ! Connection::is_user_connected() ) {
@@ -527,12 +519,11 @@ class Migration_Start {
 	}
 
 	/**
-	 * The notice for a start's result: { type, message }, or null for none.
-	 * The type is success, warning or error; the message is escaped HTML.
+	 * The notice for a start's result.
 	 *
-	 * @param string $result The result, as attempt() gives it.
-	 * @param string $code   The error code alongside a failure, or ''.
-	 * @return array|null
+	 * @param string $result The result from attempt().
+	 * @param string $code   Error code for a failure, or ''.
+	 * @return array|null { type: success|warning|error, message: escaped HTML }, or null for none.
 	 */
 	public static function notice( $result, $code ) {
 		$explained = in_array( $result, array( 'failed', 'refused' ), true ) ? self::explain_refusal( $code ) : '';

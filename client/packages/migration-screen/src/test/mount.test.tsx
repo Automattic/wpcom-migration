@@ -15,12 +15,10 @@ const RUNNING: MigrationStatus = {
 };
 
 /**
- * Preloads the status route's answer, as Migration_Screen::enqueue() prints
- * it on the page. apiFetch keeps every middleware it's given, and a preload
- * answers once: each test that preloads uses up its own preload, so no test
- * depends on another's.
+ * Preloads the status as Migration_Screen::enqueue() does. apiFetch keeps
+ * every middleware, but each preload answers once, so tests stay independent.
  *
- * @param status The answer.
+ * @param status The response to preload.
  */
 function preload( status: MigrationStatus ) {
 	apiFetch.use( apiFetch.createPreloadingMiddleware( { [ STATUS_PATH ]: { body: status, headers: {} } } ) );
@@ -77,7 +75,7 @@ describe( 'mount', () => {
 	} );
 
 	it( 'keeps the server-rendered screen when the status can’t be had', async () => {
-		// No preload: this asks the route, which fails.
+		// No preload, so this calls fetch, which fails.
 		const fetch = vi.fn( () => Promise.reject( new TypeError( 'Failed to fetch' ) ) );
 		vi.stubGlobal( 'fetch', fetch );
 

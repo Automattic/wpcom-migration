@@ -161,8 +161,7 @@ class Settings_Page {
 	}
 
 	/**
-	 * Whether the script built from client/ draws the screen in the
-	 * browser, over what the server renders; see Migration_Screen.
+	 * Whether the browser script draws the screen; see Migration_Screen.
 	 *
 	 * @return bool
 	 */

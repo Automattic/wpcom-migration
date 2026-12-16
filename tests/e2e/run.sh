@@ -9,8 +9,7 @@
 #
 # The multisite scenario runs its blueprint without a server: multisite
 # does not support custom ports, and its steps need no HTTP. Nor do the
-# start and async-screen scenarios', which drive the start form handler, the
-# screen and the REST routes in-process.
+# start and async-screen scenarios', which run in-process.
 #
 # Usage: tests/e2e/run.sh <built-plugin-dir>
 #   e.g. tests/e2e/run.sh build/wpcom-migration

@@ -39,7 +39,7 @@ describe( 'MigrationScreen', () => {
 		expect( shown( container ) ).toBe( 'progress' );
 		expect( within( container ).getByRole( 'progressbar' ) ).toBeTruthy();
 		expect( within( container ).getByText( 'Step 3 of 3: Copying your site' ) ).toBeTruthy();
-		// WordPress.com's message is text, never markup.
+		// WordPress.com's message renders as text, not markup.
 		expect( within( container ).getByText( 'Copying <uploads> & more' ) ).toBeTruthy();
 	} );
 
@@ -60,8 +60,7 @@ describe( 'MigrationScreen', () => {
 		expect( shown( container ) ).toBe( 'start' );
 	} );
 
-	// mount() never draws an unknown state over the server's screen; once
-	// the screen asks again, it can come to one.
+	// mount() never draws an unknown state, but a later poll can reach one.
 	it( 'waits on an unknown state, once drawn', () => {
 		const { container } = render( <MigrationScreen status={ status( { state: null } ) } /> );
 		expect( shown( container ) ).toBe( 'unknown' );

@@ -1,6 +1,6 @@
 <?php
 /**
- * Starts the migration from the screen's script, without a page load.
+ * REST route the screen's script starts the migration through.
  *
  * @package wpcom-migration
  */
@@ -13,25 +13,21 @@ use WP_REST_Response;
 use WP_REST_Server;
 
 /**
- * POST wpcom-migration/v1/migration/start: the Migrate button's form handler
- * as a REST route, for the screen drawn in the browser. What it does is the
- * form handler's: Migration_Start::attempt() does the work, and the route
- * answers with the result instead of redirecting. Who may call it matches
- * the form handler too: someone who may migrate the site, in a browser
- * logged in to this site, with the REST nonce. See permission_check().
+ * POST wpcom-migration/v1/migration/start: the Migrate form handler as a REST
+ * route. Both run Migration_Start::attempt() and allow the same callers; the
+ * route returns the result instead of redirecting.
  */
 class Migration_Start_Route {
 
 	/**
-	 * Registers the route's registration.
+	 * Hooks the route's registration.
 	 */
 	public static function init() {
 		add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
 	}
 
 	/**
-	 * Registers the route while the start is switched on, as the status
-	 * route is.
+	 * Registers the route while the start is on.
 	 */
 	public static function register_routes() {
 		if ( ! Migration_Start::is_enabled() ) {
@@ -52,19 +48,13 @@ class Migration_Start_Route {
 	}
 
 	/**
-	 * Whether the request may start the migration: someone who may migrate
-	 * the site, with the REST nonce (REST_Controller::permission_check()),
-	 * whom this site's logged-in cookie authenticated. The screen is the
-	 * only caller. Any other way in is refused: an application password,
-	 * a request WordPress.com signed, or anything else that sets the user
-	 * without the cookie, such as a plugin's Basic or token authentication.
+	 * Allows only a user who may migrate, authenticated by the logged-in
+	 * cookie and sending the REST nonce, as the form handler requires.
 	 *
-	 * The cookie check reads the cookie itself, as core does to log the
-	 * user in, and asks that it names the current user. The nonce, which
-	 * REST_Controller::permission_check() verified for a request that was
-	 * neither signed nor sent an application password, is the current
-	 * user's: together they are core's cookie authentication, as the form
-	 * handler's check_admin_referer() relies on.
+	 * The screen is the only caller, so signed WordPress.com requests,
+	 * application passwords and any other auth that sets the user without
+	 * the cookie are refused. The cookie must name the current user; with
+	 * the nonce, that is core's cookie authentication.
 	 *
 	 * @return bool
 	 */
@@ -86,21 +76,15 @@ class Migration_Start_Route {
 	}
 
 	/**
-	 * Starts the migration and answers, with a 200 whatever the result:
+	 * Starts the migration. Always answers 200, with:
 	 *
-	 * - result: started, not_connected, not_offered, already_starting
-	 *   (another start from this site is under way: trying again shortly
-	 *   may help), failed (trying again may help) or refused, as
-	 *   Migration_Start::attempt() gives it.
+	 * - result: as Migration_Start::attempt() returns it.
 	 * - code: WordPress.com's error code for a failure, else ''.
-	 * - message: the notice the form handler's redirect shows, as plain
-	 *   text, never WordPress.com's message. Text, not markup: whatever
-	 *   shows it escapes it.
-	 * - status: what the status route answers now, so the screen needs no
-	 *   second request to show what the start changed.
+	 * - message: the form handler's notice as plain text, never
+	 *   WordPress.com's own message.
+	 * - status: the status route's current answer, saving a second request.
 	 *
-	 * Nothing in it is a credential: WordPress.com installs the export key
-	 * afterwards, through its own route.
+	 * No credentials: WordPress.com installs the export key separately.
 	 *
 	 * @return WP_REST_Response
 	 */
@@ -119,7 +103,7 @@ class Migration_Start_Route {
 	}
 
 	/**
-	 * Escaped HTML as the text it shows, on one line.
+	 * Converts escaped HTML to one line of plain text.
 	 *
 	 * @param string $html Escaped HTML.
 	 * @return string

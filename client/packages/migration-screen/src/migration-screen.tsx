@@ -1,6 +1,6 @@
 /**
- * The screen's shell: the state of the migration, from one status. The
- * screens themselves, asking again, and starting from here come later.
+ * Renders the migration's state from one status. Polling, starting and the
+ * full screens come later.
  */
 import { Notice, ProgressBar, Spinner } from '@wordpress/components';
 import { __, sprintf } from '@wordpress/i18n';

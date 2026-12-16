@@ -1,11 +1,11 @@
 /**
- * The status route's answer, and how the screen reads it.
+ * The status route's response and which screen it calls for.
  */
 import apiFetch from '@wordpress/api-fetch';
 
 /**
- * The status route, as apiFetch asks it. The page preloads its answer under
- * this path; see Migration_Screen::STATUS_PATH.
+ * The status route's apiFetch path, also the preload's key. Mirrors
+ * Migration_Screen::STATUS_PATH.
  */
 export const STATUS_PATH = '/wpcom-migration/v1/migration/status';
 
@@ -20,8 +20,8 @@ export type MigrationState =
 	| 'cancelled';
 
 /**
- * What GET wpcom-migration/v1/migration/status answers. A state of null
- * means unknown, or not shown here.
+ * GET wpcom-migration/v1/migration/status response. A null state is unknown
+ * or not shown here.
  */
 export interface MigrationStatus {
 	state: MigrationState | null;
@@ -36,10 +36,10 @@ export interface MigrationStatus {
 export type Screen = 'start' | 'progress' | 'completed' | 'attention' | 'unknown';
 
 /**
- * Which screen a status calls for: a start under way, or a migration being
- * prepared or copied, shows its progress.
+ * Picks the screen for a status. A start under way shows progress whatever
+ * the state.
  *
- * @param status The route's answer.
+ * @param status The route's response.
  * @return The screen.
  */
 export function screenFor( status: MigrationStatus ): Screen {
@@ -63,10 +63,9 @@ export function screenFor( status: MigrationStatus ): Screen {
 }
 
 /**
- * Asks the status route. On the screen, the first ask is answered from the
- * page's preload, without a request.
+ * Fetches the status. The first call is served from the page's preload.
  *
- * @return The answer.
+ * @return The route's response.
  */
 export function fetchStatus(): Promise< MigrationStatus > {
 	return apiFetch< MigrationStatus >( { path: STATUS_PATH } );
