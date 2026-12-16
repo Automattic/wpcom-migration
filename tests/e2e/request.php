@@ -56,12 +56,13 @@ switch ( $wpcom_migration_scenario ) {
 		break;
 
 	case 'no-credential':
-		// Nothing stored: signed or not, the exporter says so.
+		// Nothing stored on a host that requires keys: signed or not, the
+		// exporter answers as Reprint does.
 		$unsigned = wpcom_migration_e2e_request( $wpcom_migration_endpoint, array() );
 		$signed   = wpcom_migration_e2e_request( $wpcom_migration_endpoint, wpcom_migration_e2e_signed_headers( $wpcom_migration_secret, $wpcom_migration_endpoint ) );
 		foreach ( array( $unsigned, $signed ) as $response ) {
 			wpcom_migration_e2e_expect_status( $response, 503 );
-			wpcom_migration_e2e_expect_error_json( $response, 503, 'wpcom_migration_no_credential' );
+			wpcom_migration_e2e_expect_error_json( $response, 503, 'no_keys_enrolled' );
 		}
 		break;
 
@@ -71,6 +72,11 @@ switch ( $wpcom_migration_scenario ) {
 		// application password. All over HTTP with basic auth, as
 		// WordPress.com sends it.
 		$rotate_url = $wpcom_migration_base_url . '/wp-json/wpcom-migration/v1/reprint/rotate-export-secret';
+
+		// Nothing stored yet: not set up, in Reprint's words.
+		$response = wpcom_migration_e2e_request( $wpcom_migration_endpoint, wpcom_migration_e2e_signed_headers( $wpcom_migration_secret, $wpcom_migration_endpoint ) );
+		wpcom_migration_e2e_expect_status( $response, 503 );
+		wpcom_migration_e2e_expect_error_json( $response, 503, 'not_configured' );
 
 		// The routes exist.
 		$response = wpcom_migration_e2e_request( $wpcom_migration_base_url . '/wp-json/wpcom-migration/v1', array() );

@@ -766,20 +766,19 @@ class Exporter {
 		}
 
 		$state = self::get_state();
-		if ( ! $state['has_credential'] ) {
-			$this->error( 503, 'Export not set up: no export credential is stored on this site. Start the migration again on WordPress.com.', 'wpcom_migration_no_credential' );
-			return;
+		if ( $state['has_credential'] ) {
+			$secret      = $state['has_secret'] ? get_option( self::SECRET_OPTION ) : null;
+			$public_keys = array();
+			if ( $state['has_public_key'] ) {
+				$public_key = get_option( self::PUBLIC_KEY_OPTION );
+
+				$public_keys[ Utils::public_key_fingerprint( $public_key ) ] = $public_key;
+			}
+
+			$auth_failure = $this->verify_signature( $secret, $public_keys );
+		} else {
+			$auth_failure = self::not_set_up();
 		}
-
-		$secret      = $state['has_secret'] ? get_option( self::SECRET_OPTION ) : null;
-		$public_keys = array();
-		if ( $state['has_public_key'] ) {
-			$public_key = get_option( self::PUBLIC_KEY_OPTION );
-
-			$public_keys[ Utils::public_key_fingerprint( $public_key ) ] = $public_key;
-		}
-
-		$auth_failure = $this->verify_signature( $secret, $public_keys );
 		if ( null !== $auth_failure ) {
 			// Reprint's client maps the reason to its message, and reads the
 			// two not-set-up reasons as an answer only from a 503.
@@ -807,6 +806,29 @@ class Exporter {
 
 		self::record_event( 'export_served', array( 'endpoint' => $this->requested_endpoint() ) );
 		$this->terminate();
+	}
+
+	/**
+	 * The failure Reprint reports when no credential is stored, so a missing
+	 * or expired one reads to the client as "not set up".
+	 *
+	 * @return array {
+	 *     @type string $message Error description.
+	 *     @type string $reason  Reprint's reason code.
+	 * }
+	 */
+	private static function not_set_up() {
+		if ( Utils::key_auth_required() ) {
+			return array(
+				'message' => 'Export not configured: this host requires key authentication and no keys are enrolled',
+				'reason'  => RequestAuthenticator::REASON_NO_KEYS_ENROLLED,
+			);
+		}
+
+		return array(
+			'message' => 'Export not configured: no connection token is stored',
+			'reason'  => RequestAuthenticator::REASON_NOT_CONFIGURED,
+		);
 	}
 
 	/**

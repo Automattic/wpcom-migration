@@ -13,6 +13,7 @@ use Automattic\WPCOM_Migration\Reprint\Key_Page;
 use Automattic\WPCOM_Migration\Reprint\REST_Controller;
 use Automattic\WPCOM_Migration\Reprint\Settings_Page;
 use WordPress\Reprint\Server\PublicKeyClient;
+use WordPress\Reprint\Server\RequestAuthenticator;
 use WordPress\Reprint\Server\Utils;
 
 require_once __DIR__ . '/screen-steps.php';
@@ -118,8 +119,8 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			);
 			$events   = wpcom_migration_e2e_count_events();
 			$exporter = wpcom_migration_e2e_signed_export( wpcom_migration_e2e_key_client() );
-			if ( null !== $exporter->served || ! isset( $exporter->errors[0] ) || 503 !== $exporter->errors[0]['code'] || 'wpcom_migration_no_credential' !== $exporter->errors[0]['reason'] ) {
-				throw new RuntimeException( "Step '$step': an expired key should answer 503 wpcom_migration_no_credential, got: " . wp_json_encode( $exporter->errors ) );
+			if ( null !== $exporter->served || ! isset( $exporter->errors[0] ) || 503 !== $exporter->errors[0]['code'] || RequestAuthenticator::REASON_NO_KEYS_ENROLLED !== $exporter->errors[0]['reason'] ) {
+				throw new RuntimeException( "Step '$step': an expired key should answer 503 no_keys_enrolled, got: " . wp_json_encode( $exporter->errors ) );
 			}
 			if ( 1 !== ( $events->counts['public_key_expired'] ?? 0 ) ) {
 				throw new RuntimeException( "Step '$step': expected one public_key_expired event, got: " . wp_json_encode( $events->counts ) );
@@ -236,8 +237,8 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			);
 			$events   = wpcom_migration_e2e_count_events();
 			$exporter = wpcom_migration_e2e_signed_export( new Site_Export_HMAC_Client( $secret ) );
-			if ( null !== $exporter->served || ! isset( $exporter->errors[0] ) || 'wpcom_migration_no_credential' !== $exporter->errors[0]['reason'] ) {
-				throw new RuntimeException( "Step '$step': an expired secret should answer wpcom_migration_no_credential, got: " . wp_json_encode( $exporter->errors ) );
+			if ( null !== $exporter->served || ! isset( $exporter->errors[0] ) || 503 !== $exporter->errors[0]['code'] || RequestAuthenticator::REASON_NOT_CONFIGURED !== $exporter->errors[0]['reason'] ) {
+				throw new RuntimeException( "Step '$step': an expired secret should answer 503 not_configured, got: " . wp_json_encode( $exporter->errors ) );
 			}
 			if ( 1 !== ( $events->counts['secret_expired'] ?? 0 ) ) {
 				throw new RuntimeException( "Step '$step': expected one secret_expired event, got: " . wp_json_encode( $events->counts ) );
