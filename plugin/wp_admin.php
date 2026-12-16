@@ -26,16 +26,16 @@ class WPCOMWPAdmin {
 
 	/**
 	 * Where the plugin's own entry points send the user: the Reprint screen,
-	 * else the old screen. On a network, the main site's Reprint screen: the
-	 * network admin has none, and each site is migrated from its own
-	 * dashboard.
+	 * else the old screen. On a network each site is migrated from its own
+	 * dashboard, so a site's admin leads to that site's screen. The network
+	 * admin has none, so it leads to the main site's.
 	 *
 	 * Not simply mainUrl(): siteInfoTags() posts that to the app as
 	 * `adminurl`, where it still describes the old screen.
 	 */
 	public function migrationScreenUrl() {
 		if ($this->reprintIsMain()) {
-			return \Automattic\WPCOM_Migration\Reprint\Settings_Page::page_url(is_multisite() ? get_main_site_id() : null);
+			return \Automattic\WPCOM_Migration\Reprint\Settings_Page::page_url(is_network_admin() ? get_main_site_id() : null);
 		}
 		return $this->mainUrl();
 	}
