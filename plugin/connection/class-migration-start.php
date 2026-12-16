@@ -75,16 +75,15 @@ class Migration_Start {
 	const STARTED_TTL = 30 * MINUTE_IN_SECONDS;
 
 	/**
-	 * Seconds the request may take: it creates a site on WordPress.com, which
-	 * suggests waiting 15 to 20 seconds.
+	 * Seconds the request may take. It creates a site on WordPress.com, which
+	 * suggests allowing 15 to 20 seconds.
 	 *
 	 * @var int
 	 */
 	const TIMEOUT = 20;
 
 	/**
-	 * Error codes WordPress.com refuses a start with for now, so that trying
-	 * again in a moment may help, whatever the HTTP status.
+	 * Refusals that may clear in a moment, whatever the HTTP status.
 	 *
 	 * @var string[]
 	 */
@@ -114,15 +113,14 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether the current user may start the migration here: the start is on,
-	 * the host verifies keys and certificates, they are connected, no start
-	 * from this site is under way, no migration key is stored, WordPress.com
-	 * answered that no migration of this site is under way, waiting for them,
-	 * completed or with its team, and it answered that no site of theirs is
-	 * waiting. No
-	 * answer is not that answer: a completed migration started again would
-	 * make a second site. It asks for the status first, and where the
-	 * migration goes only when the status reports none.
+	 * Whether the current user may start the migration here: may_offer(), no
+	 * start under way, and WordPress.com reports no migration of this site
+	 * (none under way, waiting, completed or with its team) and no site of
+	 * theirs waiting for it.
+	 *
+	 * No answer counts as a no: starting a completed migration again would
+	 * make a second site. The status is asked first; the destination only
+	 * when the status reports none.
 	 *
 	 * A stored key belongs to a site set up on WordPress.com, pasted here or
 	 * installed by WordPress.com, and so does a site WordPress.com names; the
@@ -141,12 +139,11 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether the screen says WordPress.com's address for this site isn't
-	 * this site's: WordPress.com refused the current user's status for it,
-	 * and a start could otherwise be offered here, as may_offer() says.
-	 * Elsewhere the screen is the one it was before, as with a key stored.
-	 * The screen and the status route both go by it, so the script reloads
-	 * only to a screen that says so.
+	 * Whether the screen shows the old-address notice: WordPress.com refused
+	 * the status with SOURCE_MISMATCH_CODE and may_offer() holds.
+	 *
+	 * The screen and the status route both use this, so the script only
+	 * reloads to a screen that shows the notice.
 	 *
 	 * @return bool
 	 */
@@ -155,9 +152,9 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether a start could be offered here, whatever WordPress.com answers:
-	 * the start is on, the host verifies keys and certificates, the user is
-	 * connected, and no migration key is stored. See can_start().
+	 * Whether a start could be offered before asking WordPress.com: the start
+	 * is on, the host verifies keys and certificates, the user is connected,
+	 * and no migration key is stored.
 	 *
 	 * @return bool
 	 */
@@ -343,8 +340,8 @@ class Migration_Start {
 			return new WP_Error( $error_code, '', array( 'status' => $code ) );
 		}
 
-		// WordPress.com's team has the migration: nothing was started, and the
-		// screen says who has it, whatever state the answer gives.
+		// WordPress.com's team has the migration, so nothing was started,
+		// whatever the state.
 		if ( $code >= 200 && $code < 300 && is_array( $answer ) && isset( $answer['assisted'] ) && true === $answer['assisted'] ) {
 			return new WP_Error( 'migration_assisted', '', array( 'status' => $code ) );
 		}
@@ -359,9 +356,9 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether a request failed because it ran out of time, rather than for a
-	 * reason that lasts, such as a certificate that doesn't verify. cURL
-	 * reports it as its error 28; the other transports say "timed out".
+	 * Whether a request failed by timing out, rather than for a lasting reason
+	 * such as a bad certificate. cURL reports error 28; other transports say
+	 * "timed out".
 	 *
 	 * @param WP_Error $error Why the request failed.
 	 * @return bool
@@ -386,11 +383,9 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether trying again may help: WordPress.com couldn't be reached or
-	 * failed, answered in a way it shouldn't, didn't know the plugin yet, was
-	 * creating another preview site for the user or for this site, was
-	 * starting another migration of this site, or asked to be asked later.
-	 * Any other refusal stands. The user tries again; nothing here does.
+	 * Whether trying again may help: WordPress.com was unreachable, failed,
+	 * gave an unexpected answer, asked to be asked later, or refused with one
+	 * of RETRYABLE_CODES. Only the user retries; nothing here does.
 	 *
 	 * @param WP_Error $error Why the start failed.
 	 * @return bool
@@ -446,13 +441,11 @@ class Migration_Start {
 
 		if ( '' !== $explained ) {
 			$message = $explained;
-			// WordPress.com is busy starting this site's migration: nothing
-			// went wrong.
+			// Already starting: a warning, not an error.
 			$type = in_array( $code, array( 'migration_plugin_start_in_progress', 'site_migration_already_in_progress' ), true ) ? 'warning' : 'error';
 		} elseif ( 'failed' === $result && 'wpcom_timeout' === $code ) {
-			// No answer within TIMEOUT: WordPress.com may have started the
-			// migration all the same. Starting again answers with the one
-			// under way.
+			// WordPress.com may have started it anyway. Starting again is
+			// safe: it answers with the migration under way.
 			$message = '<strong>' . esc_html__( 'WordPress.com didn\'t answer in time, so your migration may still be starting.', 'wpcom-migration' ) . '</strong> '
 				. esc_html__( 'Reload this page in a moment to see. If it hasn\'t started, it\'s safe to try again.', 'wpcom-migration' ) . ' '
 				. sprintf(
@@ -525,8 +518,7 @@ class Migration_Start {
 				. esc_html__( 'Reload this page in a moment to follow its progress.', 'wpcom-migration' );
 		}
 
-		// Previews not open to the account yet, or barred: the same for the
-		// user, who can still migrate with the key.
+		// Previews unavailable or blocked for the account: the key still works.
 		if ( in_array( $code, array( 'preview_site_unavailable', 'preview_site_blocked' ), true ) ) {
 			return '<strong>' . esc_html__( 'WordPress.com can\'t create a preview site for this account.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(

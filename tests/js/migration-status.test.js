@@ -405,7 +405,7 @@ test( 'reloads once whether WordPress.com\'s team has the migration changes', as
 	assert.equal( handed.reloads, 1 );
 	assert.equal( handed.timers.length, 0 );
 
-	// Done with by the team, in the same state.
+	// The team is done, in the same state.
 	const done = load( {
 		config: { ...CONFIG, state: 'failed', assisted: true },
 		respond: answer( { state: 'failed', message: '', assisted: false, poll_after: 60 } ),

@@ -225,11 +225,9 @@ class Settings_Page {
 	}
 
 	/**
-	 * Renders what goes under the heading. Where WordPress.com's address for
-	 * this site isn't this site's, and a start could otherwise be offered,
-	 * the screen says so; see render_source_mismatch(). Where WordPress.com's
-	 * team has a migration it's still working on, the screen says that; see
-	 * render_assisted(). While a migration is on its way,
+	 * Renders what goes under the heading. First, an old-address notice
+	 * (render_source_mismatch()) or a migration with WordPress.com's team
+	 * (render_assisted()). While a migration is on its way,
 	 * a start from here or one WordPress.com reports being prepared or
 	 * copied, the screen shows its progress; see render_progress(). Where
 	 * WordPress.com reports a migration in any other state to a connected
@@ -262,19 +260,16 @@ class Settings_Page {
 		$user_connected = null !== $section && \Automattic\WPCOM_Migration\Connection::is_user_connected();
 		$has_key        = '' !== Key_Page::stored_key();
 
-		// Before all else, a start under way here included: WordPress.com
-		// can't report this site's migration, nor take a start, until it has
-		// this site's address. Only where a start could otherwise be
-		// offered; elsewhere, the screen is the one it was before. The screen
-		// has no script, so nothing asks again over and over.
+		// Before anything else, even a start under way: WordPress.com can't
+		// report or start the migration until it has the current address.
+		// No script, so nothing keeps asking.
 		if ( null !== $section && \Automattic\WPCOM_Migration\Migration_Start::shows_source_mismatch() ) {
 			$this->render_source_mismatch();
 			$section->render_account();
 			return;
 		}
 
-		// WordPress.com's team has the migration and hasn't completed it,
-		// even a start under way here: nothing to start, retry or key.
+		// The team has it, even over a start under way: nothing to offer.
 		$current = $user_connected ? \Automattic\WPCOM_Migration\Migration_Status::current() : null;
 		if ( null !== $current && \Automattic\WPCOM_Migration\Migration_Status::is_assisted( $current ) ) {
 			$this->render_assisted( $current );
@@ -441,9 +436,8 @@ class Settings_Page {
 				self::render_sentence( __( 'WordPress.com couldn\'t connect to this site to copy it. Copy over the migration key instead, then continue on WordPress.com.', 'wpcom-migration' ) );
 			}
 			$buttons[] = array( $continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) );
-			// Any failed migration may go on with the key, quietly offered;
-			// WordPress.com's team doesn't have it, or this screen wouldn't
-			// show. A paused one waits for the user on WordPress.com.
+			// A failed migration can go on with the key, so link it quietly.
+			// A paused one waits for the user on WordPress.com.
 			$quiet_key = 'failed' === $state && ! $offer_key && ! $has_key;
 		} elseif ( null !== $preview && null !== $preview['expires_at'] && $preview['expires_at'] <= time() ) {
 			// Starting a new migration from here would suit this case better,
@@ -473,8 +467,7 @@ class Settings_Page {
 				'<strong>' . esc_html( $domain['source_domain'] ) . '</strong>',
 				'Connect %s to it, so visitors reach your new site. Keep this plugin active until your domain points to WordPress.com.'
 			);
-			// A translation with other placeholders gives way to the
-			// untranslated label, so this can't throw.
+			// checked_format() keeps a bad translation from throwing.
 			/* translators: %s: the site's domain, such as example.com. */
 			$buttons[] = array( $domain['connect_url'], sprintf( self::checked_format( __( 'Connect %s', 'wpcom-migration' ), 'Connect %s', 1 ), $domain['source_domain'] ) );
 			$buttons[] = array( $continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) );
@@ -587,15 +580,11 @@ class Settings_Page {
 	}
 
 	/**
-	 * Renders a migration WordPress.com's team is still working on; see
-	 * Migration_Status::is_assisted(). They take care of it, so nothing is offered here,
-	 * no start, no key and no retry, only a link to the site on WordPress.com
-	 * when WordPress.com names it.
+	 * Renders a migration WordPress.com's team is still working on. Offers
+	 * no start, key or retry, only a link to the site when there is one. The
+	 * script reloads once the state changes or the team is done.
 	 *
-	 * The script asks again, as WordPress.com says, and reloads the screen
-	 * once the state changes or the team no longer has it, as once it's done.
-	 *
-	 * @param array $status The status, as Migration_Status::current() gives it.
+	 * @param array $status From Migration_Status::current().
 	 */
 	private function render_assisted( array $status ) {
 		\Automattic\WPCOM_Migration\Migration_Status::enqueue_script( $status['state'], null, true );
@@ -609,13 +598,9 @@ class Settings_Page {
 	}
 
 	/**
-	 * Renders WordPress.com's refusal to report the migration because its
-	 * address for this site isn't this site's, as after a change of domain
-	 * it hasn't heard of. Connecting again doesn't change it, so the
-	 * migration key is the way on. Nothing asks again on its own.
-	 *
-	 * Shown only where no key is stored, so the button adds one; see
-	 * Migration_Start::shows_source_mismatch().
+	 * Renders the old-address notice: WordPress.com has an outdated address
+	 * for this site, as after a domain change. Reconnecting doesn't fix it,
+	 * so it offers the migration key. Shown only while no key is stored.
 	 */
 	private function render_source_mismatch() {
 		self::render_sentence( __( 'WordPress.com has an old address for this site, so it can\'t start or show your migration from here.', 'wpcom-migration' ) );
@@ -631,14 +616,13 @@ class Settings_Page {
 	/**
 	 * Renders one paragraph. The key screen shares it.
 	 *
-	 * A translation whose placeholders don't fit the one value gives way to
-	 * the untranslated text; see checked_format(). Without the untranslated
-	 * text, the link follows the translation instead.
+	 * With a link, a translation whose placeholders don't fit falls back to
+	 * $original (see checked_format()); with no $original, the link is
+	 * appended after the text.
 	 *
 	 * @param string $text     Plain text, with %s where $link goes when given one.
 	 * @param string $link     Escaped HTML for the %s, or '' for none.
-	 * @param string $original The untranslated text, when given a link: the
-	 *                         same literal as the msgid of $text's __() call.
+	 * @param string $original The msgid of $text, needed with a link.
 	 */
 	public static function render_sentence( $text, $link = '', $original = '' ) {
 		if ( '' === $link ) {
@@ -654,22 +638,20 @@ class Settings_Page {
 	}
 
 	/**
-	 * A translated format when its placeholders fit the values it gets, else
-	 * the untranslated one. Unless $numbered_only, they fit when each is %%,
-	 * or %1$s up to $count, or %s, at most $count of them, with s standing
-	 * for any of $conversions: the values are strings unless the caller says
-	 * otherwise. With $numbered_only, each must be %%, or %1$s or %1$d up to
-	 * $count: the screen's script fills only numbered ones. Another
-	 * placeholder would make sprintf() throw on PHP 8 and break the screen.
+	 * The translated format if its placeholders fit the values, else the
+	 * original. A bad placeholder makes sprintf() throw on PHP 8.
+	 *
+	 * Placeholders fit when each is %%, %N$s with N up to $count, or %s (at
+	 * most $count of these), where s is any of $conversions. With
+	 * $numbered_only, only %% and %N$s or %N$d fit, since the screen's script
+	 * fills only numbered ones.
 	 *
 	 * @param string $translated    The translated format.
-	 * @param string $original      The untranslated format: the same literal
-	 *                              as the msgid of $translated's __() call.
+	 * @param string $original      The msgid of $translated.
 	 * @param int    $count         How many values it gets, up to 9.
 	 * @param bool   $numbered_only Whether only numbered placeholders fit.
-	 * @param string $conversions   Unless $numbered_only, the conversions that
-	 *                              fit, as letters: 'ds' for a value that is
-	 *                              an int.
+	 * @param string $conversions   Allowed conversions unless $numbered_only;
+	 *                              'ds' for an int.
 	 * @return string
 	 */
 	public static function checked_format( $translated, $original, $count, $numbered_only = false, $conversions = 's' ) {
@@ -695,8 +677,7 @@ class Settings_Page {
 	}
 
 	/**
-	 * A quiet link to the migration key screen. Migration_Start's notices
-	 * share it.
+	 * A quiet link to the migration key screen.
 	 *
 	 * @return string Escaped HTML.
 	 */
@@ -707,8 +688,7 @@ class Settings_Page {
 	}
 
 	/**
-	 * Renders a link to WordPress.com, in a new tab, as a paragraph of its
-	 * own, for a screen with nothing for the user to do there.
+	 * Renders a paragraph with a link to WordPress.com that opens in a new tab.
 	 *
 	 * @param string $url   Where it leads.
 	 * @param string $label What it reads.

@@ -11,9 +11,9 @@
  * sites/<id>/jetpack-active-connected-plugins. The destination answer is
  * unmatched with a 200, the status answer is no migration with a 200, and the
  * others are an empty object with a 200,
- * unless a step sets <prefix>_response (a raw body, "fail" for a transport
- * error that timed out, or "fail-tls" for one that didn't) or <prefix>_status. Every request bumps <prefix>_requests and is
- * recorded, with its body, in <prefix>_last.
+ * unless a step sets <prefix>_response (a raw body, "fail" for a timeout, or
+ * "fail-tls" for a certificate error) or <prefix>_status. Every request bumps
+ * <prefix>_requests and is recorded, with its body, in <prefix>_last.
  *
  * @package wpcom-migration
  */

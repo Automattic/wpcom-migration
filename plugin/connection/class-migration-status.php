@@ -26,11 +26,10 @@ use WP_REST_Server;
  * the start. The screen's script, given no state, waits RETRY_AFTER before
  * asking again.
  *
- * One refusal is told apart: WordPress.com's address for this site isn't this
- * site's, as after a change of domain it hasn't heard of. Where a start
- * could otherwise be offered, the screen then says so, and the script stops
- * asking: asking again won't change it until the user acts. Elsewhere it is
- * only unknown. It isn't stored either, so the next visit asks.
+ * A SOURCE_MISMATCH_CODE refusal means WordPress.com has an old address for
+ * this site, as after a domain change. Where a start could be offered, the
+ * screen says so and the script stops asking; elsewhere it counts as
+ * unknown. It isn't stored, so the next visit asks again.
  *
  * Everything in the answer is display data. Only the fields the screen shows
  * are kept, text is kept as plain text and escaped where it's printed, and
@@ -71,16 +70,15 @@ class Migration_Status {
 	const ATTENTION_STATES = array( 'paused', 'failed' );
 
 	/**
-	 * States in which WordPress.com's team still has a migration it says is
-	 * assisted.
+	 * States in which an assisted migration is still with WordPress.com's team.
 	 *
 	 * @var string[]
 	 */
 	const ASSISTED_STATES = array( 'ready', 'creating_site', 'running', 'paused', 'failed' );
 
 	/**
-	 * The error code WordPress.com refuses the status, and the start, with
-	 * when its address for this site isn't this site's.
+	 * Error code for the status or start when WordPress.com has an old address
+	 * for this site.
 	 *
 	 * @var string
 	 */
@@ -181,8 +179,7 @@ class Migration_Status {
 	private static $statuses = array();
 
 	/**
-	 * Whether WordPress.com refused the status in this request because its
-	 * address for this site isn't this site's, by site and user.
+	 * Old-address refusals seen in this request, by memo_key().
 	 *
 	 * @var array<string,bool>
 	 */
@@ -218,13 +215,10 @@ class Migration_Status {
 	}
 
 	/**
-	 * Answers the script: the state, whether a start from this site is under
-	 * way, whether WordPress.com's team has the migration (null when
-	 * unknown), whether the screen says WordPress.com's address for this
-	 * site isn't this site's (see Migration_Start::shows_source_mismatch()),
-	 * what the progress screen shows (see shown(): the message, the steps,
-	 * the current one and the percent), and when to ask again. A state of
-	 * null means unknown, or not shown here.
+	 * Answers the script: the state (null when unknown or not shown), whether
+	 * a start is under way, whether the team has it (null when unknown),
+	 * whether the old-address notice shows, the progress (see shown()), and
+	 * when to ask again.
 	 *
 	 * @return WP_REST_Response
 	 */
@@ -251,10 +245,9 @@ class Migration_Status {
 	/**
 	 * The current user's status of this site's migration: { state, assisted,
 	 * message, progress, error, findings, connection_failed, manage_url,
-	 * blog_id, preview, domain, poll_after }, or null when it's unknown or
-	 * not asked for. It is asked for only while the start is switched on and
-	 * the user is connected. A status kept before assisted was kept has
-	 * none; see is_assisted().
+	 * blog_id, preview, domain, poll_after }, or null when unknown or not
+	 * asked for. Asked only while the start is on and the user is connected.
+	 * A status stored before #43 has no assisted key; see is_assisted().
 	 *
 	 * @return array|null
 	 */
@@ -274,8 +267,8 @@ class Migration_Status {
 	}
 
 	/**
-	 * Whether WordPress.com refused the current user's status because its
-	 * address for this site isn't this site's. The status is then unknown.
+	 * Whether WordPress.com refused the current user's status because it has
+	 * an old address for this site.
 	 *
 	 * @return bool
 	 */
@@ -288,11 +281,9 @@ class Migration_Status {
 	}
 
 	/**
-	 * Whether a status says WordPress.com's team has a migration it's still
-	 * working on: one of ASSISTED_STATES. Nothing is started, retried or
-	 * keyed from here then. A completed one is shown as any other completed
-	 * one, with its preview or its domain to connect; none or one called off
-	 * as any other.
+	 * Whether WordPress.com's team is still working on the migration, so the
+	 * screen offers no start, retry or key. Completed or cancelled assisted
+	 * migrations show like any other.
 	 *
 	 * @param array $status A status, as current() gives it.
 	 * @return bool
@@ -368,13 +359,10 @@ class Migration_Status {
 	 * percent is 0–100, or null when WordPress.com doesn't say; the bar then
 	 * shows the step alone.
 	 *
-	 * WordPress.com's own steps when it gives them; else the same four steps
-	 * it gives, with the current one from the state, so the bar doesn't
-	 * change its steps once WordPress.com gives them. A start not yet set up,
-	 * the new site being created, or set up and waiting is at the first step,
-	 * Creating your site. A migration running is at the second, Checking your
-	 * site, which is where WordPress.com's run begins: the bar never goes back
-	 * a step when WordPress.com's own steps arrive.
+	 * Uses WordPress.com's steps when given. Otherwise it shows the same four
+	 * steps, so the labels don't change when WordPress.com's arrive: step 1
+	 * until the migration runs, then step 2, where WordPress.com's run
+	 * begins, so the bar never goes back.
 	 *
 	 * @param array|null $status A status, as current() gives it, or null when
 	 *                           unknown.
@@ -494,9 +482,8 @@ class Migration_Status {
 	 * @param string    $state    The state the screen shows: one of STATES.
 	 * @param bool|null $started  Whether the screen says a start is under way,
 	 *                            or null when the screen doesn't depend on it.
-	 * @param bool      $assisted Whether the screen says WordPress.com's team
-	 *                            has the migration: the script reloads once
-	 *                            the answer differs.
+	 * @param bool      $assisted Whether the screen says the team has it; the
+	 *                            script reloads when that changes.
 	 */
 	public static function enqueue_script( $state, $started = null, $assisted = false ) {
 		$plugin_file = dirname( __DIR__ ) . '/wpcom_migration.php';
@@ -529,11 +516,9 @@ class Migration_Status {
 
 	/**
 	 * The stored status while it is fresh, else a fetched one. Only an answer
-	 * is stored, never a failure, nor WordPress.com's refusal over the site's
-	 * address: the next visit asks again.
+	 * is stored, never a failure or an old-address refusal.
 	 *
-	 * @return array|string|null The status, SOURCE_MISMATCH_CODE, or null when
-	 *                           unknown.
+	 * @return array|string|null The status, SOURCE_MISMATCH_CODE, or null.
 	 */
 	private static function lookup() {
 		$stored = get_transient( self::transient() );
@@ -552,10 +537,8 @@ class Migration_Status {
 	/**
 	 * Asks WordPress.com, as the current user.
 	 *
-	 * @return array|string|null The trimmed answer, SOURCE_MISMATCH_CODE when
-	 *                           WordPress.com's address for this site isn't
-	 *                           this site's, or null when the answer is missing
-	 *                           or not understood.
+	 * @return array|string|null The trimmed answer, SOURCE_MISMATCH_CODE, or
+	 *                           null when missing or not understood.
 	 */
 	private static function fetch() {
 		$path = add_query_arg( 'source_url', rawurlencode( home_url() ), '/migration-plugin/status' );
@@ -642,7 +625,7 @@ class Migration_Status {
 
 		return array(
 			'state'             => $answer['state'],
-			// Only a true bool: WordPress.com's team has it.
+			// Only a true bool counts.
 			'assisted'          => isset( $answer['assisted'] ) && true === $answer['assisted'],
 			'message'           => self::text( $answer['progress'] ?? null, 'message', self::MAX_MESSAGE_LENGTH ),
 			'progress'          => self::trim_progress( $answer['progress'] ?? null ),
