@@ -1931,19 +1931,30 @@ function wpcom_migration_e2e_start_step( $step ) {
 				}
 			}
 
-			// format() finds the untranslated text through the same call, and
-			// leaves no filter of its own behind.
-			/* translators: %s: the WordPress.com account's display name. */
-			$connected_as = static fn() => __( 'Connected as %s', 'wpcom-migration' );
+			// A translated format gives way to the untranslated one written
+			// next to it only when its placeholders don't fit.
 			$translations = array( 'Connected as %s' => 'Verbunden als %d' );
 			add_filter( 'gettext', $translate, 10, 3 );
-			$bad          = Settings_Page::format( $connected_as, 1 );
+			/* translators: %s: the WordPress.com account's display name. */
+			$bad          = Settings_Page::checked_format( __( 'Connected as %s', 'wpcom-migration' ), 'Connected as %s', 1 );
 			$translations = array( 'Connected as %s' => 'Verbunden als %s' );
-			$good         = Settings_Page::format( $connected_as, 1 );
-			$after        = $connected_as();
+			/* translators: %s: the WordPress.com account's display name. */
+			$good = Settings_Page::checked_format( __( 'Connected as %s', 'wpcom-migration' ), 'Connected as %s', 1 );
 			remove_filter( 'gettext', $translate, 10 );
-			if ( 'Connected as %s' !== $bad || 'Verbunden als %s' !== $good || 'Verbunden als %s' !== $after || has_filter( 'gettext_wpcom-migration' ) ) {
-				throw new RuntimeException( "Step '$step': format() should check the translation against the untranslated text: $bad, $good, $after." );
+			if ( 'Connected as %s' !== $bad || 'Verbunden als %s' !== $good ) {
+				throw new RuntimeException( "Step '$step': checked_format() should keep a sound translation and give way to the untranslated text: $bad, $good." );
+			}
+
+			// The untranslated text is written twice, as the msgid and as the
+			// fallback: every call writes the same text both times.
+			$pairs = wpcom_migration_e2e_untranslated_fallbacks( WP_PLUGIN_DIR . '/wpcom-migration' );
+			if ( count( $pairs ) < 20 ) {
+				throw new RuntimeException( "Step '$step': expected the checked formats, found " . count( $pairs ) . '.' );
+			}
+			foreach ( $pairs as $where => $pair ) {
+				if ( $pair[0] !== $pair[1] ) {
+					throw new RuntimeException( "Step '$step': $where: the untranslated text should be the msgid: " . wp_json_encode( $pair ) );
+				}
 			}
 			wpcom_migration_e2e_status( null );
 			break;
@@ -2388,4 +2399,104 @@ function wpcom_migration_e2e_expect_requests( $endpoint, $expected, $step ) {
 	if ( $expected !== $count ) {
 		throw new RuntimeException( "Step '$step': expected $expected $endpoint request(s), got $count." );
 	}
+}
+
+/**
+ * The msgid and the untranslated fallback written next to it, for each call
+ * to Settings_Page::checked_format() and to render_sentence() with a link in
+ * the plugin's own code, keyed by file and line. A call written any other
+ * way, so that its fallback can't be read, is a failure.
+ *
+ * @param string $plugin_dir The plugin's root.
+ * @return array<string, array{0: string, 1: string}>
+ * @throws RuntimeException When a call's fallback can't be read.
+ */
+function wpcom_migration_e2e_untranslated_fallbacks( $plugin_dir ) {
+	$pairs = array();
+	$files = array_merge( glob( $plugin_dir . '/connection/*.php' ), glob( $plugin_dir . '/reprint/*.php' ) );
+	foreach ( $files as $file ) {
+		$tokens = array_values(
+			array_filter(
+				token_get_all( (string) file_get_contents( $file ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file.
+				static function ( $token ) {
+					return ! is_array( $token ) || ! in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true );
+				}
+			)
+		);
+		foreach ( $tokens as $index => $token ) {
+			$after_colons = isset( $tokens[ $index - 1 ] ) && is_array( $tokens[ $index - 1 ] ) && T_DOUBLE_COLON === $tokens[ $index - 1 ][0];
+			if ( ! $after_colons || ! is_array( $token ) || T_STRING !== $token[0] || ! in_array( $token[1], array( 'checked_format', 'render_sentence' ), true ) ) {
+				continue;
+			}
+			$where = basename( $file ) . ':' . $token[2];
+			$args  = wpcom_migration_e2e_call_arguments( $tokens, $index + 1 );
+			// A sentence without a link has no format.
+			if ( 'render_sentence' === $token[1] && count( $args ) < 2 ) {
+				continue;
+			}
+			// render_sentence() passes on what it's given.
+			if ( 'checked_format' === $token[1] && 1 === count( $args[0] ) && is_array( $args[0][0] ) && T_VARIABLE === $args[0][0][0] ) {
+				continue;
+			}
+			$fallback = 'checked_format' === $token[1] ? 1 : 2;
+			$msgid    = 6 === count( $args[0] ) && is_array( $args[0][0] ) && '__' === $args[0][0][1] ? wpcom_migration_e2e_literal( $args[0][2] ) : null;
+			$text     = isset( $args[ $fallback ] ) && 1 === count( $args[ $fallback ] ) ? wpcom_migration_e2e_literal( $args[ $fallback ][0] ) : null;
+			if ( null === $msgid || null === $text ) {
+				throw new RuntimeException( "$where: write the format as __( '...', 'wpcom-migration' ) and its untranslated text as a literal." );
+			}
+			$pairs[ $where ] = array( $msgid, $text );
+		}
+	}
+	return $pairs;
+}
+
+/**
+ * A call's arguments, each a list of tokens, from its opening parenthesis.
+ *
+ * @param array $tokens The file's tokens.
+ * @param int   $open   Where the opening parenthesis is.
+ * @return array<int, array>
+ */
+function wpcom_migration_e2e_call_arguments( array $tokens, $open ) {
+	$args  = array( array() );
+	$depth = 0;
+	$total = count( $tokens );
+	for ( $i = $open; $i < $total; $i++ ) {
+		$token = $tokens[ $i ];
+		if ( '(' === $token || '[' === $token ) {
+			++$depth;
+			if ( 1 === $depth ) {
+				continue;
+			}
+		} elseif ( ')' === $token || ']' === $token ) {
+			--$depth;
+			if ( 0 === $depth ) {
+				break;
+			}
+		} elseif ( ',' === $token && 1 === $depth ) {
+			$args[] = array();
+			continue;
+		}
+		$args[ count( $args ) - 1 ][] = $token;
+	}
+	return $args;
+}
+
+/**
+ * A single-quoted string literal's value, or null for any other token.
+ *
+ * @param mixed $token A token.
+ * @return string|null
+ */
+function wpcom_migration_e2e_literal( $token ) {
+	if ( ! is_array( $token ) || T_CONSTANT_ENCAPSED_STRING !== $token[0] || "'" !== $token[1][0] ) {
+		return null;
+	}
+	return strtr(
+		substr( $token[1], 1, -1 ),
+		array(
+			'\\\\' => '\\',
+			"\\'"  => "'",
+		)
+	);
 }

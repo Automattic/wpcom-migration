@@ -450,7 +450,7 @@ class Migration_Start {
 			$message = '<strong>' . esc_html__( 'WordPress.com could not start the migration.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: error code. */
-					Settings_Page::format( static fn() => esc_html__( 'Error code: %s. If it happens again, contact WordPress.com support with this code.', 'wpcom-migration' ), 1 ),
+					esc_html( Settings_Page::checked_format( __( 'Error code: %s. If it happens again, contact WordPress.com support with this code.', 'wpcom-migration' ), 'Error code: %s. If it happens again, contact WordPress.com support with this code.', 1 ) ),
 					'<code>' . esc_html( '' !== $code ? $code : 'unknown' ) . '</code>'
 				);
 			$type = 'error';
@@ -458,7 +458,7 @@ class Migration_Start {
 			$message = '<strong>' . esc_html__( 'The migration could not start.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: error code. */
-					Settings_Page::format( static fn() => esc_html__( 'Error code: %s. Try again in a moment.', 'wpcom-migration' ), 1 ),
+					esc_html( Settings_Page::checked_format( __( 'Error code: %s. Try again in a moment.', 'wpcom-migration' ), 'Error code: %s. Try again in a moment.', 1 ) ),
 					'<code>' . esc_html( '' !== $code ? $code : 'unknown' ) . '</code>'
 				);
 			$type = 'error';
@@ -481,7 +481,7 @@ class Migration_Start {
 			return '<strong>' . esc_html__( 'WordPress.com can\'t create another preview site for your account.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: a link reading "WordPress.com". */
-					Settings_Page::format( static fn() => esc_html__( 'Confirm your email address, or keep or delete one of your preview sites on %s, then try again.', 'wpcom-migration' ), 1 ),
+					esc_html( Settings_Page::checked_format( __( 'Confirm your email address, or keep or delete one of your preview sites on %s, then try again.', 'wpcom-migration' ), 'Confirm your email address, or keep or delete one of your preview sites on %s, then try again.', 1 ) ),
 					Settings_Page::wordpress_com_link()
 				);
 		}
@@ -512,12 +512,12 @@ class Migration_Start {
 			return '<strong>' . esc_html__( 'WordPress.com can\'t create a preview site for this account.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: a link reading "Add Migration Key". */
-					Settings_Page::format( static fn() => esc_html__( 'You can still migrate by copying over the migration key: %s.', 'wpcom-migration' ), 1 ),
+					esc_html( Settings_Page::checked_format( __( 'You can still migrate by copying over the migration key: %s.', 'wpcom-migration' ), 'You can still migrate by copying over the migration key: %s.', 1 ) ),
 					Settings_Page::key_link()
 				) . ' '
 				. sprintf(
 					/* translators: %s: error code. */
-					Settings_Page::format( static fn() => esc_html__( 'For help, contact WordPress.com support with this code: %s.', 'wpcom-migration' ), 1 ),
+					esc_html( Settings_Page::checked_format( __( 'For help, contact WordPress.com support with this code: %s.', 'wpcom-migration' ), 'For help, contact WordPress.com support with this code: %s.', 1 ) ),
 					'<code>' . esc_html( $code ) . '</code>'
 				);
 		}
@@ -526,7 +526,7 @@ class Migration_Start {
 			return '<strong>' . esc_html__( 'WordPress.com has an old address for this site, so it can\'t start your migration from here.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: a link reading "Add Migration Key". */
-					Settings_Page::format( static fn() => esc_html__( 'You can still migrate by copying over the migration key: %s.', 'wpcom-migration' ), 1 ),
+					esc_html( Settings_Page::checked_format( __( 'You can still migrate by copying over the migration key: %s.', 'wpcom-migration' ), 'You can still migrate by copying over the migration key: %s.', 1 ) ),
 					Settings_Page::key_link()
 				);
 		}

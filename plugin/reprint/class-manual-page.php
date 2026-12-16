@@ -331,7 +331,7 @@ class Manual_Page {
 			echo '<p>' . esc_html(
 				sprintf(
 					/* translators: %s: WordPress.com blog ID, a number. */
-					Settings_Page::format( static fn() => __( 'WordPress.com blog ID: %s', 'wpcom-migration' ), 1 ),
+					Settings_Page::checked_format( __( 'WordPress.com blog ID: %s', 'wpcom-migration' ), 'WordPress.com blog ID: %s', 1 ),
 					(int) $blog_id
 				)
 			) . '</p>';

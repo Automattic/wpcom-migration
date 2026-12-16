@@ -252,8 +252,9 @@ class Settings_Page {
 		if ( is_multisite() ) {
 			self::render_sentence(
 				/* translators: %s: the site's address, such as example.com/shop. */
-				static fn() => __( 'This moves only this site of the network, %s. To move another site, open its dashboard and choose Migrate to WordPress.com there.', 'wpcom-migration' ),
-				'<strong>' . esc_html( untrailingslashit( preg_replace( '#^https?://#', '', home_url() ) ) ) . '</strong>'
+				__( 'This moves only this site of the network, %s. To move another site, open its dashboard and choose Migrate to WordPress.com there.', 'wpcom-migration' ),
+				'<strong>' . esc_html( untrailingslashit( preg_replace( '#^https?://#', '', home_url() ) ) ) . '</strong>',
+				'This moves only this site of the network, %s. To move another site, open its dashboard and choose Migrate to WordPress.com there.'
 			);
 		}
 
@@ -328,8 +329,9 @@ class Settings_Page {
 			// The key is stored, not known to be the right one, so this doesn't claim the site is ready.
 			self::render_sentence(
 				/* translators: %s: a link reading "WordPress.com". */
-				static fn() => __( 'Migration key added. Head over to %s to start and manage the migration. This site will stay online while it\'s copied.', 'wpcom-migration' ),
-				self::wordpress_com_link()
+				__( 'Migration key added. Head over to %s to start and manage the migration. This site will stay online while it\'s copied.', 'wpcom-migration' ),
+				self::wordpress_com_link(),
+				'Migration key added. Head over to %s to start and manage the migration. This site will stay online while it\'s copied.'
 			);
 			self::render_sentence( __( 'Keep this plugin active until the migration is done. We\'ll email you when it\'s finished.', 'wpcom-migration' ) );
 		} else {
@@ -455,8 +457,9 @@ class Settings_Page {
 			if ( null !== $preview['expires_at'] ) {
 				self::render_sentence(
 					/* translators: %s: a date, such as January 31, 2027. */
-					static fn() => __( 'Look it over, then keep it by choosing a plan on the preview site. The preview is available until %s.', 'wpcom-migration' ),
-					'<strong>' . esc_html( wp_date( get_option( 'date_format' ), $preview['expires_at'] ) ) . '</strong>'
+					__( 'Look it over, then keep it by choosing a plan on the preview site. The preview is available until %s.', 'wpcom-migration' ),
+					'<strong>' . esc_html( wp_date( get_option( 'date_format' ), $preview['expires_at'] ) ) . '</strong>',
+					'Look it over, then keep it by choosing a plan on the preview site. The preview is available until %s.'
 				);
 			} else {
 				self::render_sentence( __( 'Look it over, then keep it by choosing a plan on the preview site.', 'wpcom-migration' ) );
@@ -466,13 +469,14 @@ class Settings_Page {
 			self::render_sentence( __( 'Your site is on WordPress.com.', 'wpcom-migration' ) );
 			self::render_sentence(
 				/* translators: %s: the site's domain, such as example.com. */
-				static fn() => __( 'Connect %s to it, so visitors reach your new site. Keep this plugin active until your domain points to WordPress.com.', 'wpcom-migration' ),
-				'<strong>' . esc_html( $domain['source_domain'] ) . '</strong>'
+				__( 'Connect %s to it, so visitors reach your new site. Keep this plugin active until your domain points to WordPress.com.', 'wpcom-migration' ),
+				'<strong>' . esc_html( $domain['source_domain'] ) . '</strong>',
+				'Connect %s to it, so visitors reach your new site. Keep this plugin active until your domain points to WordPress.com.'
 			);
 			// A translation with other placeholders gives way to the
 			// untranslated label, so this can't throw.
 			/* translators: %s: the site's domain, such as example.com. */
-			$buttons[] = array( $domain['connect_url'], sprintf( self::format( static fn() => __( 'Connect %s', 'wpcom-migration' ), 1 ), $domain['source_domain'] ) );
+			$buttons[] = array( $domain['connect_url'], sprintf( self::checked_format( __( 'Connect %s', 'wpcom-migration' ), 'Connect %s', 1 ), $domain['source_domain'] ) );
 			$buttons[] = array( $continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) );
 		} else {
 			self::render_sentence( __( 'Your migration is complete. Your site is on WordPress.com.', 'wpcom-migration' ) );
@@ -627,56 +631,26 @@ class Settings_Page {
 	/**
 	 * Renders one paragraph. The key screen shares it.
 	 *
-	 * @param string|\Closure $text Plain text; or, given a link, a closure
-	 *                              returning the text through __(), with %s
-	 *                              where the link goes: see format().
-	 * @param string          $link Escaped HTML for the %s, or '' for none.
+	 * A translation whose placeholders don't fit the one value gives way to
+	 * the untranslated text; see checked_format(). Without the untranslated
+	 * text, the link follows the translation instead.
+	 *
+	 * @param string $text     Plain text, with %s where $link goes when given one.
+	 * @param string $link     Escaped HTML for the %s, or '' for none.
+	 * @param string $original The untranslated text, when given a link: the
+	 *                         same literal as the msgid of $text's __() call.
 	 */
-	public static function render_sentence( $text, $link = '' ) {
-		$html = $text instanceof \Closure
-			? sprintf( esc_html( wptexturize( self::format( $text, 1 ) ) ), $link )
-			: esc_html( wptexturize( $text ) );
+	public static function render_sentence( $text, $link = '', $original = '' ) {
+		if ( '' === $link ) {
+			$html = esc_html( wptexturize( $text ) );
+		} else {
+			$format = self::checked_format( $text, $original, 1 );
+			$html   = '' !== $format
+				? sprintf( esc_html( wptexturize( $format ) ), $link )
+				: esc_html( wptexturize( $text ) ) . ' ' . $link;
+		}
 
 		echo '<p class="wpcom-migration-guidance">' . $html . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
-	}
-
-	/**
-	 * A translated format, checked: see checked_format(). The closure returns
-	 * it through __() or esc_html__() and does nothing else. It is called
-	 * again with the plugin's strings untranslated, for the untranslated
-	 * format, so each format is written once, in the call wp i18n make-pot
-	 * reads.
-	 *
-	 * @param \Closure $translate     Returns the format.
-	 * @param int      $count         How many values it gets, up to 9.
-	 * @param bool     $numbered_only Whether only numbered placeholders fit.
-	 * @return string
-	 */
-	public static function format( \Closure $translate, $count, $numbered_only = false ) {
-		return self::checked_format( $translate(), self::untranslated( $translate ), $count, $numbered_only );
-	}
-
-	/**
-	 * What a closure returns with the plugin's strings untranslated.
-	 *
-	 * @param \Closure $translate Returns a string through __() or esc_html__().
-	 * @return string
-	 */
-	private static function untranslated( \Closure $translate ) {
-		$original = static function ( $translation, $text, $domain = 'wpcom-migration' ) {
-			return 'wpcom-migration' === $domain ? $text : $translation;
-		};
-
-		// Last, after any other filter: the domain's own filter runs after
-		// the general one.
-		add_filter( 'gettext', $original, PHP_INT_MAX, 3 );
-		add_filter( 'gettext_wpcom-migration', $original, PHP_INT_MAX, 2 );
-		try {
-			return $translate();
-		} finally {
-			remove_filter( 'gettext', $original, PHP_INT_MAX );
-			remove_filter( 'gettext_wpcom-migration', $original, PHP_INT_MAX );
-		}
 	}
 
 	/**
@@ -688,7 +662,8 @@ class Settings_Page {
 	 * placeholder would make sprintf() throw on PHP 8 and break the screen.
 	 *
 	 * @param string $translated    The translated format.
-	 * @param string $original      The untranslated format.
+	 * @param string $original      The untranslated format: the same literal
+	 *                              as the msgid of $translated's __() call.
 	 * @param int    $count         How many values it gets, up to 9.
 	 * @param bool   $numbered_only Whether only numbered placeholders fit.
 	 * @return string

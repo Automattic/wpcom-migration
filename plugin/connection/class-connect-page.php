@@ -274,7 +274,7 @@ class Connect_Page {
 			<?php
 			printf(
 				/* translators: %s: link to the WordPress.com terms of service. */
-				Settings_Page::format( static fn() => esc_html__( 'By connecting, you agree to the %s.', 'wpcom-migration' ), 1 ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- esc_html__() escapes.
+				esc_html( Settings_Page::checked_format( __( 'By connecting, you agree to the %s.', 'wpcom-migration' ), 'By connecting, you agree to the %s.', 1 ) ),
 				'<a href="https://wordpress.com/tos/" target="_blank" rel="noreferrer">' . esc_html__( 'WordPress.com Terms of Service', 'wpcom-migration' ) . '</a>'
 			);
 			?>
@@ -335,7 +335,7 @@ class Connect_Page {
 		}
 		if ( array() !== $shared_with ) {
 			/* translators: %s: plugin names, e.g. "Jetpack" or "Jetpack and Jetpack Boost". */
-			$details[] = esc_html( sprintf( Settings_Page::format( static fn() => __( 'Shared with %s', 'wpcom-migration' ), 1 ), wp_sprintf_l( '%l', $shared_with ) ) );
+			$details[] = esc_html( sprintf( Settings_Page::checked_format( __( 'Shared with %s', 'wpcom-migration' ), 'Shared with %s', 1 ), wp_sprintf_l( '%l', $shared_with ) ) );
 		} elseif ( $disconnect ) {
 			// The button submits the form below, outside this paragraph.
 			$details[] = '<button type="submit" form="wpcom-migration-disconnect" class="wpcom-migration-link wpcom-migration-link--quiet">' . esc_html__( 'Disconnect', 'wpcom-migration' ) . '</button>';
@@ -352,7 +352,7 @@ class Connect_Page {
 					<?php
 					echo '' !== $name
 						/* translators: %s: the WordPress.com account's display name. */
-						? esc_html( sprintf( Settings_Page::format( static fn() => __( 'Connected as %s', 'wpcom-migration' ), 1 ), $name ) )
+						? esc_html( sprintf( Settings_Page::checked_format( __( 'Connected as %s', 'wpcom-migration' ), 'Connected as %s', 1 ), $name ) )
 						: esc_html__( 'Connected to WordPress.com', 'wpcom-migration' );
 					?>
 				</p>
@@ -406,7 +406,7 @@ class Connect_Page {
 				'<strong>' . esc_html__( 'This site could not register with WordPress.com.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: error code. */
-					Settings_Page::format( static fn() => esc_html__( 'Error code: %s. Check that the site can reach wordpress.com and try again.', 'wpcom-migration' ), 1 ),
+					esc_html( Settings_Page::checked_format( __( 'Error code: %s. Check that the site can reach wordpress.com and try again.', 'wpcom-migration' ), 'Error code: %s. Check that the site can reach wordpress.com and try again.', 1 ) ),
 					'<code>' . esc_html( '' !== $code ? $code : 'unknown' ) . '</code>'
 				),
 				true

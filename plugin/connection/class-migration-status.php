@@ -408,9 +408,9 @@ class Migration_Status {
 	public static function progress_formats() {
 		return array(
 			/* translators: 1: the current step's number, 2: how many steps there are, 3: the current step, such as "Copying your site". */
-			'step'    => Settings_Page::format( static fn() => __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), 3, true ),
+			'step'    => Settings_Page::checked_format( __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), 'Step %1$d of %2$d: %3$s', 3, true ),
 			/* translators: 1: how far along the migration is, as a percent, 2: the current step, such as "Step 2 of 4: Checking your site". */
-			'percent' => Settings_Page::format( static fn() => __( '%1$d%% · %2$s', 'wpcom-migration' ), 2, true ),
+			'percent' => Settings_Page::checked_format( __( '%1$d%% · %2$s', 'wpcom-migration' ), '%1$d%% · %2$s', 2, true ),
 		);
 	}
 

@@ -273,14 +273,16 @@ class Key_Page {
 		if ( '' === $key ) {
 			Settings_Page::render_sentence(
 				/* translators: %s: a link reading "WordPress.com". */
-				static fn() => __( 'Having trouble? Copy the migration key from %s and paste it here.', 'wpcom-migration' ),
-				Settings_Page::wordpress_com_link()
+				__( 'Having trouble? Copy the migration key from %s and paste it here.', 'wpcom-migration' ),
+				Settings_Page::wordpress_com_link(),
+				'Having trouble? Copy the migration key from %s and paste it here.'
 			);
 		} else {
 			Settings_Page::render_sentence(
 				/* translators: %s: a link reading "WordPress.com". */
-				static fn() => __( 'This is the migration key from WordPress.com. Paste a new one to replace it, then continue on %s.', 'wpcom-migration' ),
-				Settings_Page::wordpress_com_link()
+				__( 'This is the migration key from WordPress.com. Paste a new one to replace it, then continue on %s.', 'wpcom-migration' ),
+				Settings_Page::wordpress_com_link(),
+				'This is the migration key from WordPress.com. Paste a new one to replace it, then continue on %s.'
 			);
 			$this->render_source_sentence();
 		}
@@ -350,8 +352,9 @@ class Key_Page {
 	private function render_support_sentence() {
 		Settings_Page::render_sentence(
 			/* translators: %s: link to WordPress.com support, reading "Contact WordPress.com support". */
-			static fn() => __( 'This site can\'t connect with a migration key. %s and say that you\'re trying to migrate your site to WordPress.com but can\'t paste the migration key.', 'wpcom-migration' ),
-			'<a href="https://wordpress.com/help/" target="_blank" rel="noreferrer">' . esc_html__( 'Contact WordPress.com support', 'wpcom-migration' ) . '</a>'
+			__( 'This site can\'t connect with a migration key. %s and say that you\'re trying to migrate your site to WordPress.com but can\'t paste the migration key.', 'wpcom-migration' ),
+			'<a href="https://wordpress.com/help/" target="_blank" rel="noreferrer">' . esc_html__( 'Contact WordPress.com support', 'wpcom-migration' ) . '</a>',
+			'This site can\'t connect with a migration key. %s and say that you\'re trying to migrate your site to WordPress.com but can\'t paste the migration key.'
 		);
 	}
 
