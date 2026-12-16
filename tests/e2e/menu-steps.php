@@ -165,7 +165,7 @@ function wpcom_migration_e2e_menu_step( $step ) {
 			if ( 1 !== count( $links ) ) {
 				throw new RuntimeException( 'Expected exactly one Settings link, got: ' . wp_json_encode( $links ) );
 			}
-			if ( false === strpos( $links[0], 'page=' . Settings_Page::PAGE_SLUG ) ) {
+			if ( false === strpos( $links[0], 'href="' . admin_url( 'admin.php?page=' . Settings_Page::PAGE_SLUG ) . '"' ) ) {
 				throw new RuntimeException( 'The Settings link does not point at the Reprint screen: ' . $links[0] );
 			}
 			break;
@@ -191,7 +191,7 @@ function wpcom_migration_e2e_menu_step( $step ) {
 			if ( null === $captured ) {
 				throw new RuntimeException( 'Activating did not redirect at all.' );
 			}
-			if ( false === strpos( $captured, 'page=' . Settings_Page::PAGE_SLUG ) ) {
+			if ( admin_url( 'admin.php?page=' . Settings_Page::PAGE_SLUG ) !== $captured ) {
 				throw new RuntimeException( 'The activation redirect does not land on the Reprint screen: ' . $captured );
 			}
 			break;
@@ -352,8 +352,8 @@ function wpcom_migration_e2e_menu_step( $step ) {
 
 		case 'multisite-subsite':
 			// On the shop, a super admin who administers it gets its Reprint
-			// row, as on a single site; the plugin's entry points still lead
-			// to the main site's screen, not the shop's.
+			// row, as on a single site, and the plugin's entry points lead to
+			// the shop's own screen, not the main site's.
 			if ( is_main_site() ) {
 				throw new RuntimeException( 'This step should run on a site other than the main site.' );
 			}
@@ -364,11 +364,11 @@ function wpcom_migration_e2e_menu_step( $step ) {
 			}
 			wpcom_migration_e2e_assert_flyout( 'On a site of a network, the Reprint screen' );
 
-			$admin    = new WPCOMWPAdmin( new WPCOMWPSettings(), new WPCOMWPSiteInfo() );
-			$expected = Settings_Page::page_url( get_main_site_id() );
-			if ( $expected !== $admin->migrationScreenUrl() ) {
-				throw new RuntimeException( 'On a network the plugin should send users to ' . $expected . ', got: ' . $admin->migrationScreenUrl() );
+			$expected = get_admin_url( get_current_blog_id(), 'admin.php?page=' . Settings_Page::PAGE_SLUG );
+			if ( Settings_Page::page_url( get_main_site_id() ) === $expected ) {
+				throw new RuntimeException( "The shop's screen should have a URL of its own, got the main site's: " . $expected );
 			}
+			wpcom_migration_e2e_assert_entry_points( $expected, 'On a site of a network' );
 
 			wpcom_migration_e2e_assert_title( Settings_Page::PAGE_SLUG, __( 'Migrate to WordPress.com', 'wpcom-migration' ) );
 			wpcom_migration_e2e_assert_screens_reachable( array( Settings_Page::PAGE_SLUG, Manual_Page::PAGE_SLUG, Key_Page::PAGE_SLUG ) );
@@ -400,6 +400,19 @@ function wpcom_migration_e2e_menu_step( $step ) {
 				throw new RuntimeException( 'The network admin should have no plugin row, got: ' . wp_json_encode( $slugs ) );
 			}
 
+			// The network admin has no Reprint screen of its own, so the
+			// activation redirect leads to the main site's. It shows no
+			// Settings link (the plugin hooks plugin_action_links only, not
+			// network_admin_plugin_action_links); settingsLink() is checked
+			// anyway as a second reading of migrationScreenUrl(). Here the
+			// current site is the main site, so this guards against
+			// regressions without telling the old code from the new:
+			// multisite-subsite is the step that covers the change.
+			if ( ! is_network_admin() ) {
+				throw new RuntimeException( 'This step should run in the network admin.' );
+			}
+			wpcom_migration_e2e_assert_entry_points( Settings_Page::page_url( get_main_site_id() ), 'In the network admin' );
+
 			$admin = new WPCOMWPAdmin( new WPCOMWPSettings(), new WPCOMWPSiteInfo() );
 			wpcom_migration_e2e_assert_title( 'wpcom-migration', $admin->bvinfo->getBrandName(), 'network_admin_menu' );
 			wpcom_migration_e2e_assert_screens_reachable( array( 'wpcom-migration' ), 'network_admin_menu' );
@@ -424,6 +437,48 @@ function wpcom_migration_e2e_menu_step( $step ) {
 
 		default:
 			throw new RuntimeException( 'Unknown menu step: ' . $step );
+	}
+}
+
+/**
+ * Asserts the plugins list's Settings link and the activation redirect both
+ * lead to the given screen.
+ *
+ * Raises the activation flag the way activating does, network-wide on a
+ * network, and catches the redirect before it is sent.
+ *
+ * @param string $expected The screen's URL.
+ * @param string $label    Where this runs, for messages.
+ * @throws RuntimeException When an entry point leads elsewhere.
+ */
+function wpcom_migration_e2e_assert_entry_points( $expected, $label ) {
+	$admin = new WPCOMWPAdmin( new WPCOMWPSettings(), new WPCOMWPSiteInfo() );
+
+	$links = $admin->settingsLink( array(), 'wpcom-migration/wpcom_migration.php' );
+	if ( array( '<a href="' . $expected . '">' . __( 'Settings' ) . '</a>' ) !== $links ) { // phpcs:ignore WordPress.WP.I18n.MissingArgDomain -- Core's own string, as the plugin uses it.
+		throw new RuntimeException( "$label the Settings link should lead to $expected, got: " . wp_json_encode( $links ) );
+	}
+
+	$captured = null;
+	$capture  = function ( $location ) use ( &$captured ) {
+		$captured = $location;
+
+		// An empty location makes wp_redirect() return false before it
+		// sends a header.
+		return '';
+	};
+	add_filter( 'wp_redirect', $capture );
+	update_site_option( 'wpcomredirect', 'yes' );
+	try {
+		$admin->initHandler();
+	} finally {
+		remove_filter( 'wp_redirect', $capture );
+		remove_action( 'admin_print_scripts', array( $admin, 'printRedirectScript' ) );
+		update_site_option( 'wpcomredirect', 'no' );
+	}
+
+	if ( $expected !== $captured ) {
+		throw new RuntimeException( "$label activating should lead to $expected, got: " . wp_json_encode( $captured ) );
 	}
 }
 
