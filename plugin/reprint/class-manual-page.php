@@ -330,8 +330,8 @@ class Manual_Page {
 			echo '<hr />';
 			echo '<p>' . esc_html(
 				sprintf(
-					/* translators: %s: WordPress.com blog ID, a number. */
-					Settings_Page::checked_format( __( 'WordPress.com blog ID: %s', 'wpcom-migration' ), 'WordPress.com blog ID: %s', 1 ),
+					/* translators: %d: WordPress.com blog ID. */
+					Settings_Page::checked_format( __( 'WordPress.com blog ID: %d', 'wpcom-migration' ), 'WordPress.com blog ID: %d', 1, false, 'ds' ),
 					(int) $blog_id
 				)
 			) . '</p>';

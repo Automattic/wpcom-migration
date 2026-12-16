@@ -71,6 +71,14 @@ class Migration_Status {
 	const ATTENTION_STATES = array( 'paused', 'failed' );
 
 	/**
+	 * States in which WordPress.com's team still has a migration it says is
+	 * assisted.
+	 *
+	 * @var string[]
+	 */
+	const ASSISTED_STATES = array( 'ready', 'creating_site', 'running', 'paused', 'failed' );
+
+	/**
 	 * The error code WordPress.com refuses the status, and the start, with
 	 * when its address for this site isn't this site's.
 	 *
@@ -280,28 +288,29 @@ class Migration_Status {
 	}
 
 	/**
-	 * Whether a status says WordPress.com's team has the migration and
-	 * hasn't completed it, whatever its other state. Nothing is started,
-	 * retried or keyed from here then. A completed one is shown as any other
-	 * completed one, with its preview or its domain to connect.
+	 * Whether a status says WordPress.com's team has a migration it's still
+	 * working on: one of ASSISTED_STATES. Nothing is started, retried or
+	 * keyed from here then. A completed one is shown as any other completed
+	 * one, with its preview or its domain to connect; none or one called off
+	 * as any other.
 	 *
 	 * @param array $status A status, as current() gives it.
 	 * @return bool
 	 */
 	public static function is_assisted( array $status ) {
-		return true === ( $status['assisted'] ?? false ) && 'completed' !== $status['state'];
+		return true === ( $status['assisted'] ?? false ) && in_array( $status['state'], self::ASSISTED_STATES, true );
 	}
 
 	/**
 	 * Whether WordPress.com answered that no migration of this site is under
-	 * way, waiting for the user or completed: none, or one called off, and
-	 * that its team doesn't have one. An unknown status is not that answer.
+	 * way, waiting for the user or completed: none, or one called off. An
+	 * unknown status is not that answer.
 	 *
 	 * @return bool
 	 */
 	public static function reports_none() {
 		$status = self::current();
-		return null !== $status && in_array( $status['state'], array( 'none', 'cancelled' ), true ) && ! self::is_assisted( $status );
+		return null !== $status && in_array( $status['state'], array( 'none', 'cancelled' ), true );
 	}
 
 	/**

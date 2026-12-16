@@ -324,7 +324,7 @@ class Migration_Start {
 		remove_filter( 'jetpack_client_verify_ssl_certs', array( __CLASS__, 'verify_ssl_certs' ), PHP_INT_MAX );
 
 		if ( is_wp_error( $response ) ) {
-			return new WP_Error( 'wpcom_unreachable', $response->get_error_message(), array( 'transport_code' => $response->get_error_code() ) );
+			return new WP_Error( self::timed_out( $response ) ? 'wpcom_timeout' : 'wpcom_unreachable', $response->get_error_message(), array( 'transport_code' => $response->get_error_code() ) );
 		}
 
 		$code   = (int) wp_remote_retrieve_response_code( $response );
@@ -343,19 +343,36 @@ class Migration_Start {
 			return new WP_Error( $error_code, '', array( 'status' => $code ) );
 		}
 
-		if ( $code < 200 || $code >= 300 || ! is_array( $answer ) || ! isset( $answer['state'] ) || ! is_string( $answer['state'] ) ) {
-			return new WP_Error( 'unexpected_response', '' );
+		// WordPress.com's team has the migration: nothing was started, and the
+		// screen says who has it, whatever state the answer gives.
+		if ( $code >= 200 && $code < 300 && is_array( $answer ) && isset( $answer['assisted'] ) && true === $answer['assisted'] ) {
+			return new WP_Error( 'migration_assisted', '', array( 'status' => $code ) );
 		}
 
-		// WordPress.com's team has the migration: nothing was started, and the
-		// screen says who has it.
-		if ( isset( $answer['assisted'] ) && true === $answer['assisted'] ) {
-			return new WP_Error( 'migration_assisted', '', array( 'status' => $code ) );
+		if ( $code < 200 || $code >= 300 || ! is_array( $answer ) || ! isset( $answer['state'] ) || ! is_string( $answer['state'] ) ) {
+			return new WP_Error( 'unexpected_response', '' );
 		}
 
 		return array(
 			'blog_id' => isset( $answer['site']['blog_id'] ) && is_int( $answer['site']['blog_id'] ) && $answer['site']['blog_id'] > 0 ? $answer['site']['blog_id'] : null,
 		);
+	}
+
+	/**
+	 * Whether a request failed because it ran out of time, rather than for a
+	 * reason that lasts, such as a certificate that doesn't verify. cURL
+	 * reports it as its error 28; the other transports say "timed out".
+	 *
+	 * @param WP_Error $error Why the request failed.
+	 * @return bool
+	 */
+	public static function timed_out( WP_Error $error ) {
+		foreach ( $error->get_error_messages() as $message ) {
+			if ( preg_match( '/\bcURL error 28\b|\btimed out\b/i', (string) $message ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -429,14 +446,21 @@ class Migration_Start {
 
 		if ( '' !== $explained ) {
 			$message = $explained;
-			$type    = 'error';
-		} elseif ( 'failed' === $result && 'wpcom_unreachable' === $code ) {
-			// No answer, as when WordPress.com took longer than TIMEOUT: it
-			// may have started the migration all the same. Starting again
-			// answers with the one under way.
+			// WordPress.com is busy starting this site's migration: nothing
+			// went wrong.
+			$type = in_array( $code, array( 'migration_plugin_start_in_progress', 'site_migration_already_in_progress' ), true ) ? 'warning' : 'error';
+		} elseif ( 'failed' === $result && 'wpcom_timeout' === $code ) {
+			// No answer within TIMEOUT: WordPress.com may have started the
+			// migration all the same. Starting again answers with the one
+			// under way.
 			$message = '<strong>' . esc_html__( 'WordPress.com didn\'t answer in time, so your migration may still be starting.', 'wpcom-migration' ) . '</strong> '
-				. esc_html__( 'Reload this page in a moment to see. If it hasn\'t started, it\'s safe to try again.', 'wpcom-migration' );
-			$type    = 'warning';
+				. esc_html__( 'Reload this page in a moment to see. If it hasn\'t started, it\'s safe to try again.', 'wpcom-migration' ) . ' '
+				. sprintf(
+					/* translators: %s: error code. */
+					esc_html( Settings_Page::checked_format( __( 'Error code: %s.', 'wpcom-migration' ), 'Error code: %s.', 1 ) ),
+					'<code>' . esc_html( $code ) . '</code>'
+				);
+			$type = 'warning';
 		} elseif ( 'started' === $result ) {
 			$message = esc_html__( 'Your migration has started. We\'ll email you when your site is ready to preview.', 'wpcom-migration' );
 			$type    = 'success';
@@ -496,14 +520,9 @@ class Migration_Start {
 				. esc_html__( 'Wait a while, then try again.', 'wpcom-migration' );
 		}
 
-		if ( 'migration_plugin_start_in_progress' === $code ) {
-			return '<strong>' . esc_html__( 'WordPress.com is already setting up this site\'s migration.', 'wpcom-migration' ) . '</strong> '
-				. esc_html__( 'Reload this page in a few seconds to follow its progress.', 'wpcom-migration' );
-		}
-
-		if ( 'site_migration_already_in_progress' === $code ) {
-			return '<strong>' . esc_html__( 'A migration of this site is already starting on WordPress.com.', 'wpcom-migration' ) . '</strong> '
-				. esc_html__( 'Check back in about 30 seconds.', 'wpcom-migration' );
+		if ( in_array( $code, array( 'migration_plugin_start_in_progress', 'site_migration_already_in_progress' ), true ) ) {
+			return '<strong>' . esc_html__( 'WordPress.com is already starting this site\'s migration.', 'wpcom-migration' ) . '</strong> '
+				. esc_html__( 'Reload this page in a moment to follow its progress.', 'wpcom-migration' );
 		}
 
 		// Previews not open to the account yet, or barred: the same for the

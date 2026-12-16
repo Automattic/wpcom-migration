@@ -228,7 +228,7 @@ class Settings_Page {
 	 * Renders what goes under the heading. Where WordPress.com's address for
 	 * this site isn't this site's, and a start could otherwise be offered,
 	 * the screen says so; see render_source_mismatch(). Where WordPress.com's
-	 * team has a migration not yet completed, the screen says that; see
+	 * team has a migration it's still working on, the screen says that; see
 	 * render_assisted(). While a migration is on its way,
 	 * a start from here or one WordPress.com reports being prepared or
 	 * copied, the screen shows its progress; see render_progress(). Where
@@ -587,8 +587,8 @@ class Settings_Page {
 	}
 
 	/**
-	 * Renders a migration WordPress.com's team has and hasn't completed,
-	 * whatever its other state: they take care of it, so nothing is offered here,
+	 * Renders a migration WordPress.com's team is still working on; see
+	 * Migration_Status::is_assisted(). They take care of it, so nothing is offered here,
 	 * no start, no key and no retry, only a link to the site on WordPress.com
 	 * when WordPress.com names it.
 	 *
@@ -656,8 +656,9 @@ class Settings_Page {
 	/**
 	 * A translated format when its placeholders fit the values it gets, else
 	 * the untranslated one. Unless $numbered_only, they fit when each is %%,
-	 * or %1$s up to $count, or %s, at most $count of them: the values are
-	 * strings. With $numbered_only, each must be %%, or %1$s or %1$d up to
+	 * or %1$s up to $count, or %s, at most $count of them, with s standing
+	 * for any of $conversions: the values are strings unless the caller says
+	 * otherwise. With $numbered_only, each must be %%, or %1$s or %1$d up to
 	 * $count: the screen's script fills only numbered ones. Another
 	 * placeholder would make sprintf() throw on PHP 8 and break the screen.
 	 *
@@ -666,13 +667,16 @@ class Settings_Page {
 	 *                              as the msgid of $translated's __() call.
 	 * @param int    $count         How many values it gets, up to 9.
 	 * @param bool   $numbered_only Whether only numbered placeholders fit.
+	 * @param string $conversions   Unless $numbered_only, the conversions that
+	 *                              fit, as letters: 'ds' for a value that is
+	 *                              an int.
 	 * @return string
 	 */
-	public static function checked_format( $translated, $original, $count, $numbered_only = false ) {
+	public static function checked_format( $translated, $original, $count, $numbered_only = false, $conversions = 's' ) {
 		$unnumbered = 0;
 		$fits       = true;
 		$rest       = preg_replace_callback(
-			$numbered_only ? '/%%|%([1-9])\$[ds]/' : '/%%|%(?:([1-9])\$)?s/',
+			$numbered_only ? '/%%|%([1-9])\$[ds]/' : '/%%|%(?:([1-9])\$)?[' . preg_quote( $conversions, '/' ) . ']/',
 			static function ( $placeholder ) use ( $count, &$unnumbered, &$fits ) {
 				if ( '%%' === $placeholder[0] ) {
 					return '';
