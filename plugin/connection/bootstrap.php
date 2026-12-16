@@ -45,9 +45,9 @@ add_action( 'jetpack_user_authorized', array( Migration_Status::class, 'forget' 
 Migration_Status::init();
 
 // Leaving the plugin leaves the connection, and forgets every user's stored
-// destination and status. Not register_deactivation_hook(): on a network this reads the
-// list of sites, so it runs at priority 5, before the exporter's hook at 10
-// empties the list.
+// status and any destinations earlier versions stored. Not
+// register_deactivation_hook(): on a network this reads the list of sites, so
+// it runs at priority 5, before the exporter's hook at 10 empties the list.
 add_action( 'deactivate_' . plugin_basename( $wpcom_migration_plugin_file ), array( Connection::class, 'leave' ), 5 );
 add_action( 'deactivate_' . plugin_basename( $wpcom_migration_plugin_file ), array( Migration_Start::class, 'forget' ) );
 

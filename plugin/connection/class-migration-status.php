@@ -20,8 +20,10 @@ use WP_REST_Server;
  * since the answer is theirs: it looks at their sites. Checks certificates
  * whatever the connection's setting, as the start does. Keeps the answer in a
  * transient per user, for as long as WordPress.com says to wait before asking
- * again. A failed fetch is kept as unknown, never as no migration, and asked
- * again after RETRY_AFTER.
+ * again. A failed fetch counts as unknown, never as no migration, and isn't
+ * stored: the next request asks again, so a slow or failed answer doesn't hide
+ * the start. The screen's script, given no state, waits RETRY_AFTER before
+ * asking again.
  *
  * Everything in the answer is display data. Only the fields the screen shows
  * are kept, text is escaped where it's printed, and links are kept only when
@@ -63,15 +65,17 @@ class Migration_Status {
 
 	/**
 	 * Transient name, before the user ID, holding { status }: the trimmed
-	 * answer, or null when it is unknown.
+	 * answer. Versions from before #40 also kept null, for a failed fetch;
+	 * that is now asked again.
 	 *
 	 * @var string
 	 */
 	const TRANSIENT_PREFIX = 'wpcom_migration_status_';
 
 	/**
-	 * Seconds until the next attempt after a failed fetch: longer than
-	 * SETTLED_TTL, so a WordPress.com that can't answer isn't asked often.
+	 * Seconds the screen's script waits before asking again after a failed
+	 * fetch: longer than SETTLED_TTL, so an open screen doesn't ask a
+	 * WordPress.com that can't answer often.
 	 *
 	 * @var int
 	 */
@@ -101,11 +105,13 @@ class Migration_Status {
 	const MAX_TTL = HOUR_IN_SECONDS;
 
 	/**
-	 * Seconds the request may take: the screen waits for it.
+	 * Seconds the request may take. The screen waits for it, but at most once
+	 * per request, and only while no answer is stored; a slow WordPress.com
+	 * answering is better than none: an unknown status offers no start.
 	 *
 	 * @var int
 	 */
-	const TIMEOUT = 3;
+	const TIMEOUT = 10;
 
 	/**
 	 * Hosts whose links the screen follows, and their subdomains.
@@ -437,18 +443,21 @@ class Migration_Status {
 	}
 
 	/**
-	 * The stored status while it is fresh, else a fetched one.
+	 * The stored status while it is fresh, else a fetched one. Only an answer
+	 * is stored, never a failure.
 	 *
 	 * @return array|null
 	 */
 	private static function lookup() {
 		$stored = get_transient( self::transient() );
-		if ( is_array( $stored ) && array_key_exists( 'status', $stored ) ) {
-			return is_array( $stored['status'] ) ? $stored['status'] : null;
+		if ( is_array( $stored ) && isset( $stored['status'] ) && is_array( $stored['status'] ) ) {
+			return $stored['status'];
 		}
 
 		$status = self::fetch();
-		set_transient( self::transient(), array( 'status' => $status ), null === $status ? self::RETRY_AFTER : self::poll_after( $status ) );
+		if ( null !== $status ) {
+			set_transient( self::transient(), array( 'status' => $status ), self::poll_after( $status ) );
+		}
 
 		return $status;
 	}
