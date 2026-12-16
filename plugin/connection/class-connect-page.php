@@ -162,8 +162,7 @@ class Connect_Page {
 	/**
 	 * Sends a user who has just connected on to their destination site on
 	 * WordPress.com, when WordPress.com matched one. Otherwise the screen
-	 * renders as usual. Authorizing deleted the stored answer, so this asks
-	 * WordPress.com afresh.
+	 * renders as usual. This asks WordPress.com afresh, as every load does.
 	 */
 	public function handle_return() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- WordPress.com builds this URL; the handler only reads and redirects.

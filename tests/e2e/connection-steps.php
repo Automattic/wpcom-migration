@@ -291,8 +291,8 @@ function wpcom_migration_e2e_connection_step( $step ) {
 
 		case 'deactivation-cleans-up':
 			// Deactivating, which removing the plugin always comes after,
-			// deletes every user's stored destination and the site-wide option
-			// earlier versions kept.
+			// deletes the per-user destinations and the site-wide option
+			// earlier versions stored.
 			set_transient( Continue_Url::TRANSIENT_PREFIX . '1', array( 'destination' => null ), HOUR_IN_SECONDS );
 			set_transient( Continue_Url::TRANSIENT_PREFIX . '2', array( 'destination' => null ), HOUR_IN_SECONDS );
 			update_option(
@@ -491,21 +491,20 @@ function wpcom_migration_e2e_connection_step( $step ) {
 			wpcom_migration_e2e_expect_primary_count( $html, 1, $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'Your site is ready to migrate', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'Continue on WordPress.com', $step );
-			// Kept briefly whatever the ttl, so setting up a site shows soon.
-			$stored  = get_transient( Continue_Url::transient() );
-			$expires = (int) get_option( '_transient_timeout_' . Continue_Url::transient() );
-			if ( ! is_array( $stored ) || empty( $stored['unmatched'] ) || abs( time() + Continue_Url::UNMATCHED_TTL - $expires ) > 5 ) {
-				throw new RuntimeException( "Step '$step': the answer of no match should be stored for UNMATCHED_TTL: " . wp_json_encode( array( $stored, $expires ) ) );
-			}
+			// Not stored, so setting up a site shows on the next load.
+			wpcom_migration_e2e_expect_nothing_stored( $step );
 			break;
 
-		case 'render-connected-unmatched-stored':
-			// A later request renders from the stored answer, without asking again.
+		case 'render-connected-unmatched-asks-again':
+			// A later request asks again, and sees the site the user has set
+			// up on WordPress.com since.
+			update_option( 'wpcom_migration_e2e_destination_response', '{"matched":true,"site_slug":"example.wordpress.com","url":"https://my.wordpress.com/sites/example.wordpress.com","ttl":3600}' );
 			$before = (int) get_option( 'wpcom_migration_e2e_destination_requests', 0 );
 			$html   = wpcom_migration_e2e_render_connect_page();
-			wpcom_migration_e2e_expect_contains( $html, 'Your site is connected. To migrate it, set up your new site on WordPress.com first.', $step );
-			wpcom_migration_e2e_expect_contains( $html, 'href="https://wordpress.com/move/"', $step );
-			wpcom_migration_e2e_expect_destination_requests( $before, $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Your site is ready to migrate.', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'href="https://my.wordpress.com/sites/example.wordpress.com"', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'https://wordpress.com/move/', $step );
+			wpcom_migration_e2e_expect_destination_requests( $before + 1, $step );
 			break;
 
 		case 'render-connected-with-key-unmatched':
@@ -526,38 +525,33 @@ function wpcom_migration_e2e_connection_step( $step ) {
 			$before = (int) get_option( 'wpcom_migration_e2e_destination_requests', 0 );
 			$html   = wpcom_migration_e2e_render_connect_page();
 			wpcom_migration_e2e_expect_contains( $html, 'href="https://my.wordpress.com/sites/example.wordpress.com"', $step );
+			// One request asks once, however often the screen checks.
 			wpcom_migration_e2e_render_connect_page();
 			wpcom_migration_e2e_expect_destination_requests( $before + 1, $step );
 
 			$last = get_option( 'wpcom_migration_e2e_destination_last' );
 			wpcom_migration_e2e_expect_contains( $last['url'], '?source_url=' . rawurlencode( home_url() ) . '&', $step );
 			wpcom_migration_e2e_expect_contains( $last['url'], '&signature=', $step );
-			if ( 2 !== $last['timeout'] || 0 !== $last['redirection'] ) {
-				throw new RuntimeException( "Step '$step': expected a 2s timeout and no redirects: " . wp_json_encode( $last ) );
+			if ( Continue_Url::TIMEOUT !== $last['timeout'] || 0 !== $last['redirection'] ) {
+				throw new RuntimeException( "Step '$step': expected a " . Continue_Url::TIMEOUT . 's timeout and no redirects: ' . wp_json_encode( $last ) );
 			}
 
 			// The connected user asks.
 			wpcom_migration_e2e_expect_contains( $last['url'], '&token=e2euserkey%3A1%3A1&', $step );
-			// Kept per user, for the answer's ttl.
-			$stored  = get_transient( 'wpcom_migration_continue_url_1' );
-			$expires = (int) get_option( '_transient_timeout_wpcom_migration_continue_url_1' );
-			if ( ! is_array( $stored ) || 'https://my.wordpress.com/sites/example.wordpress.com' !== $stored['destination'] || abs( time() + 3600 - $expires ) > 5 ) {
-				throw new RuntimeException( "Step '$step': unexpected stored answer: " . wp_json_encode( array( $stored, $expires ) ) );
-			}
+			// Not stored, whatever the answer's ttl.
+			wpcom_migration_e2e_expect_nothing_stored( $step );
 			break;
 
-		case 'continue-url-stored':
-			// A later page load uses the stored answer without asking.
+		case 'continue-url-asks-each-load':
+			// A later page load asks again.
 			$before = (int) get_option( 'wpcom_migration_e2e_destination_requests', 0 );
 			$html   = wpcom_migration_e2e_render_connect_page();
 			wpcom_migration_e2e_expect_contains( $html, 'href="https://my.wordpress.com/sites/example.wordpress.com"', $step );
-			wpcom_migration_e2e_expect_destination_requests( $before, $step );
+			wpcom_migration_e2e_expect_destination_requests( $before + 1, $step );
 			break;
 
 		case 'continue-url-failure-falls-back':
-			// Once the answer runs out, a failed fetch leaves the default link
-			// and asks again after RETRY_AFTER.
-			delete_transient( Continue_Url::transient() );
+			// A failed fetch leaves the default link and stores nothing.
 			update_option( 'wpcom_migration_e2e_destination_response', 'fail' );
 			$before = (int) get_option( 'wpcom_migration_e2e_destination_requests', 0 );
 			if ( 'https://my.wordpress.com/sites' !== Connect_Page::continue_url() ) {
@@ -567,16 +561,24 @@ function wpcom_migration_e2e_connection_step( $step ) {
 				throw new RuntimeException( "Step '$step': a failed fetch is not an answer of no match." );
 			}
 			wpcom_migration_e2e_expect_destination_requests( $before + 1, $step );
-			$stored  = get_transient( Continue_Url::transient() );
-			$expires = (int) get_option( '_transient_timeout_' . Continue_Url::transient() );
-			if ( array( 'destination' => null ) !== $stored || abs( time() + Continue_Url::RETRY_AFTER - $expires ) > 5 ) {
-				throw new RuntimeException( "Step '$step': a failed fetch should store no destination until RETRY_AFTER: " . wp_json_encode( array( $stored, $expires ) ) );
+			wpcom_migration_e2e_expect_nothing_stored( $step );
+			break;
+
+		case 'continue-url-failure-recovers':
+			// A failed fetch doesn't hold back the next load: once
+			// WordPress.com answers, the button leads to the site.
+			update_option( 'wpcom_migration_e2e_destination_response', '{"matched":true,"site_slug":"example.wordpress.com","url":"https://my.wordpress.com/sites/example.wordpress.com","ttl":3600}' );
+			$before = (int) get_option( 'wpcom_migration_e2e_destination_requests', 0 );
+			if ( 'https://my.wordpress.com/sites/example.wordpress.com' !== Connect_Page::continue_url() ) {
+				throw new RuntimeException( "Step '$step': the load after a failed fetch should ask again, got: " . Connect_Page::continue_url() );
 			}
+			wpcom_migration_e2e_expect_destination_requests( $before + 1, $step );
 			break;
 
 		case 'continue-url-authorized-forgets':
 			// Every connect fires jetpack_user_authorized: the normal one, where
 			// WordPress.com calls remote_authorize, and the webhook fallback.
+			// It deletes an answer earlier versions stored for the user.
 			set_transient( Continue_Url::transient(), array( 'destination' => null ), MINUTE_IN_SECONDS );
 			do_action( 'jetpack_user_authorized' );
 			if ( false !== get_transient( Continue_Url::transient() ) ) {
@@ -741,6 +743,19 @@ function wpcom_migration_e2e_expect_destination_requests( $expected, $step ) {
 	$count = (int) get_option( 'wpcom_migration_e2e_destination_requests', 0 );
 	if ( $expected !== $count ) {
 		throw new RuntimeException( "Step '$step': expected $expected destination request(s), got $count." );
+	}
+}
+
+/**
+ * Throws when the current user has a stored destination: every load asks
+ * WordPress.com.
+ *
+ * @param string $step Step name.
+ * @throws RuntimeException When an answer is stored.
+ */
+function wpcom_migration_e2e_expect_nothing_stored( $step ) {
+	if ( false !== get_transient( Continue_Url::transient() ) ) {
+		throw new RuntimeException( "Step '$step': the destination should not be stored: " . wp_json_encode( get_transient( Continue_Url::transient() ) ) );
 	}
 }
 

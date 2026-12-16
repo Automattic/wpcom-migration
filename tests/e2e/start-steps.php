@@ -163,7 +163,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 			// WordPress.com in another tab. The handler asks again.
 			wpcom_migration_e2e_destination( null );
 			if ( ! Continue_Url::is_unmatched() ) {
-				throw new RuntimeException( "Step '$step': expected a stored answer of no site waiting." );
+				throw new RuntimeException( "Step '$step': expected an answer of no site waiting." );
 			}
 			update_option( 'wpcom_migration_e2e_destination_response', WPCOM_MIGRATION_E2E_MATCHED );
 			wpcom_migration_e2e_post_start(); // Redirects and exits.
@@ -401,8 +401,9 @@ function wpcom_migration_e2e_start_step( $step ) {
 			if ( '' !== Exporter::stored_public_key() || '' !== Exporter::stored_secret() ) {
 				throw new RuntimeException( "Step '$step': starting must store no credential." );
 			}
+			// Nothing stores the destination, so the next load finds the new site.
 			if ( false !== get_transient( Continue_Url::transient() ) ) {
-				throw new RuntimeException( "Step '$step': a start should forget the stored answer, so the button finds the new site." );
+				throw new RuntimeException( "Step '$step': the destination should not be stored." );
 			}
 			$started = get_option( Migration_Start::STARTED_OPTION );
 			if ( ! Migration_Start::is_started() || 1 !== $started['user_id'] || WPCOM_MIGRATION_E2E_BLOG_ID_STARTED !== $started['blog_id'] ) {
@@ -1144,7 +1145,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 			$status = Migration_Status::current();
 			Jetpack_Options::update_option( 'fallback_no_verify_ssl_certs', 0 );
 			$last = get_option( 'wpcom_migration_e2e_status_last' );
-			if ( 'running' !== $status['state'] || 'GET' !== $last['method'] || true !== $last['sslverify'] || 0 !== $last['redirection'] ) {
+			if ( 'running' !== $status['state'] || 'GET' !== $last['method'] || true !== $last['sslverify'] || 0 !== $last['redirection'] || Migration_Status::TIMEOUT !== $last['timeout'] ) {
 				throw new RuntimeException( "Step '$step': unexpected request: " . wp_json_encode( $last ) );
 			}
 			if ( false === strpos( $last['url'], 'source_url=' . rawurlencode( rawurlencode( home_url() ) ) ) && false === strpos( $last['url'], 'source_url=' . rawurlencode( home_url() ) ) ) {

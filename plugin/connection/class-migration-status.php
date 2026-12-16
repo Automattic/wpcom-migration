@@ -101,11 +101,13 @@ class Migration_Status {
 	const MAX_TTL = HOUR_IN_SECONDS;
 
 	/**
-	 * Seconds the request may take: the screen waits for it.
+	 * Seconds the request may take. The screen waits for it, but at most once
+	 * per stored answer, and a slow WordPress.com answering is better than
+	 * none: an unknown status offers no start.
 	 *
 	 * @var int
 	 */
-	const TIMEOUT = 3;
+	const TIMEOUT = 10;
 
 	/**
 	 * Hosts whose links the screen follows, and their subdomains.
