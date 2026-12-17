@@ -612,8 +612,9 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			$events   = wpcom_migration_e2e_count_events();
 			$response = wpcom_migration_e2e_rest( 'remove-public-key', array_merge( $install, array( 'public_key' => Utils::public_key_to_pem( $public_key ) ) ) );
 			wpcom_migration_e2e_expect_rest_answer( $response, 200, '', $step );
-			if ( false !== wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_OPTION ) || false !== wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION ) ) {
-				throw new RuntimeException( "Step '$step': the key and its metadata should be deleted." );
+			// Only the metadata goes; the key's row stays, inert.
+			if ( '' !== Exporter::stored_public_key() || false !== wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION ) ) {
+				throw new RuntimeException( "Step '$step': the key should read as missing and its metadata be deleted." );
 			}
 			if ( 1 !== ( $events->counts['public_key_removed'] ?? 0 ) || Exporter::public_key_expired() ) {
 				throw new RuntimeException( "Step '$step': expected one public_key_removed event and no expiry, got: " . wp_json_encode( $events->counts ) );
@@ -627,15 +628,85 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			wpcom_migration_e2e_expect_rest_answer( wpcom_migration_e2e_rest( 'install-public-key', array( 'public_key' => $public_key ) ), 200, null, $step );
 			wpcom_migration_e2e_expect_rest_answer( wpcom_migration_e2e_rest( 'remove-public-key', array_merge( $install, array( 'blog_id' => 999 ) ) ), 200, '', $step );
 
-			// Installed again between the read and the delete: the new install stays.
+			// The same key installed again just before the delete, likely in
+			// the same second and by the same user: the nonce keeps the new
+			// metadata apart, so the delete misses and the key stays live.
 			wpcom_migration_e2e_expect_rest_answer( wpcom_migration_e2e_rest( 'install-public-key', $install ), 200, null, $step );
-			wpcom_migration_e2e_set_meta( Exporter::PUBLIC_KEY_OPTION, array( 'user_id' => 0 ) );
-			$race = static function ( $query ) use ( $public_key, &$race ) {
+			$stored_again = null;
+			$race         = static function ( $query ) use ( $public_key, &$race, &$stored_again ) {
 				if ( ! preg_match( '/^\s*DELETE\b/i', $query ) || false === strpos( $query, Exporter::PUBLIC_KEY_META_OPTION ) ) {
 					return $query;
 				}
 				remove_filter( 'query', $race );
-				Exporter::store_public_key( $public_key, 'api', 123456 );
+				$stored_again = Exporter::store_public_key( $public_key, 'api', 123456 );
+				return $query;
+			};
+			add_filter( 'query', $race );
+			$response = wpcom_migration_e2e_rest( 'remove-public-key', $install );
+			remove_filter( 'query', $race );
+			wpcom_migration_e2e_expect_rest_answer( $response, 200, 'key_changed', $step );
+			if ( true !== $stored_again || Exporter::stored_public_key() !== $public_key ) {
+				throw new RuntimeException( "Step '$step': the key installed meanwhile should stay live." );
+			}
+			wpcom_migration_e2e_expect_meta( Exporter::PUBLIC_KEY_OPTION, Utils::public_key_fingerprint( $public_key ), 'api', 1, $step );
+
+			// Installed again just after the delete: the remove touches nothing
+			// more, so the new install stays live.
+			$deleted      = false;
+			$stored_again = null;
+			$race         = static function ( $query ) use ( $public_key, &$race, &$deleted, &$stored_again ) {
+				if ( ! $deleted ) {
+					$deleted = preg_match( '/^\s*DELETE\b/i', $query ) && false !== strpos( $query, Exporter::PUBLIC_KEY_META_OPTION );
+					return $query;
+				}
+				remove_filter( 'query', $race );
+				$stored_again = Exporter::store_public_key( $public_key, 'api', 123456 );
+				return $query;
+			};
+			add_filter( 'query', $race );
+			$response = wpcom_migration_e2e_rest( 'remove-public-key', $install );
+			remove_filter( 'query', $race );
+			wpcom_migration_e2e_expect_rest_answer( $response, 200, '', $step );
+			if ( null === $stored_again ) {
+				// No query followed the delete; install now, as the next request would.
+				$stored_again = Exporter::store_public_key( $public_key, 'api', 123456 );
+			}
+			if ( true !== $stored_again || Exporter::stored_public_key() !== $public_key ) {
+				throw new RuntimeException( "Step '$step': the key installed after the remove should be live." );
+			}
+
+			// An export records a use between the read and the delete: the
+			// remove retries once and still removes the key.
+			$race = static function ( $query ) use ( &$race ) {
+				if ( ! preg_match( '/^\s*DELETE\b/i', $query ) || false === strpos( $query, Exporter::PUBLIC_KEY_META_OPTION ) ) {
+					return $query;
+				}
+				remove_filter( 'query', $race );
+				wpcom_migration_e2e_set_meta( Exporter::PUBLIC_KEY_OPTION, array( 'last_used_at' => time() ) );
+				return $query;
+			};
+			add_filter( 'query', $race );
+			$response = wpcom_migration_e2e_rest( 'remove-public-key', $install );
+			remove_filter( 'query', $race );
+			wpcom_migration_e2e_expect_rest_answer( $response, 200, '', $step );
+			if ( '' !== Exporter::stored_public_key() || false !== wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION ) ) {
+				throw new RuntimeException( "Step '$step': a use recorded meanwhile should not stop the remove." );
+			}
+
+			// Anything else changed in the metadata meanwhile: left alone.
+			wpcom_migration_e2e_expect_rest_answer( wpcom_migration_e2e_rest( 'install-public-key', $install ), 200, null, $step );
+			$race = static function ( $query ) use ( &$race ) {
+				if ( ! preg_match( '/^\s*DELETE\b/i', $query ) || false === strpos( $query, Exporter::PUBLIC_KEY_META_OPTION ) ) {
+					return $query;
+				}
+				remove_filter( 'query', $race );
+				wpcom_migration_e2e_set_meta(
+					Exporter::PUBLIC_KEY_OPTION,
+					array(
+						'last_used_at' => time(),
+						'nonce'        => 'another-store',
+					)
+				);
 				return $query;
 			};
 			add_filter( 'query', $race );
@@ -643,9 +714,8 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			remove_filter( 'query', $race );
 			wpcom_migration_e2e_expect_rest_answer( $response, 200, 'key_changed', $step );
 			if ( Exporter::stored_public_key() !== $public_key ) {
-				throw new RuntimeException( "Step '$step': the key installed meanwhile should stay." );
+				throw new RuntimeException( "Step '$step': metadata changed by a store should keep the key." );
 			}
-			wpcom_migration_e2e_expect_meta( Exporter::PUBLIC_KEY_OPTION, Utils::public_key_fingerprint( $public_key ), 'api', 1, $step );
 
 			// An expired key is already gone.
 			wpcom_migration_e2e_expect_rest_answer( wpcom_migration_e2e_rest( 'install-public-key', $install ), 200, null, $step );

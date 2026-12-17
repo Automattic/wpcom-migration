@@ -53,8 +53,8 @@ class Exporter {
 	 * Option holding the public key's metadata: key_id, source ('api' when
 	 * WordPress.com installed it through the REST route, 'pasted' when an
 	 * administrator pasted it into wp-admin), user_id, stored_at,
-	 * last_used_at and blog_id (the WordPress.com site it was installed for,
-	 * or 0 when not given).
+	 * last_used_at, nonce (random per store) and blog_id (the WordPress.com
+	 * site it was installed for, or 0 when not given).
 	 *
 	 * @var string
 	 */
@@ -562,6 +562,9 @@ class Exporter {
 			'user_id'      => get_current_user_id(),
 			'stored_at'    => time(),
 			'last_used_at' => 0,
+			// Tells apart two stores of one value in the same second, so a
+			// conditional delete of the older can't hit the newer.
+			'nonce'        => wp_generate_password( 12, false ),
 		);
 		if ( self::PUBLIC_KEY_OPTION === $option ) {
 			$meta['blog_id'] = max( 0, (int) $blog_id );
@@ -674,8 +677,9 @@ class Exporter {
 
 	/**
 	 * Removes the stored public key once WordPress.com is done with it, if it
-	 * is the key given and was installed for the site given. A key installed
-	 * without a site matches on the key alone. Any secret stays.
+	 * is the key given and was installed for the site given, by deleting its
+	 * metadata. A key installed without a site matches on the key alone. Any
+	 * secret stays.
 	 *
 	 * @param string $public_key The one-line public key.
 	 * @param int    $blog_id    The WordPress.com site it was installed for.
@@ -702,14 +706,18 @@ class Exporter {
 			return 'blog_mismatch';
 		}
 
-		// The metadata decides whether the key is live, so it goes first, and
-		// only while it is the row read: a store or use since then makes this
-		// miss and leaves the key alone.
+		// Deletes only the metadata, which decides whether the key is live,
+		// and only while it is the row read, as expiry does. The key's row
+		// stays, unread, until the next store overwrites it.
 		if ( ! self::delete_option_if( self::PUBLIC_KEY_META_OPTION, maybe_serialize( $meta ) ) ) {
-			return 'key_changed';
+			// An export may have recorded a use since the read. Retry once if
+			// that is all that changed; a store since then leaves the key.
+			$now = self::credential_meta( self::PUBLIC_KEY_OPTION, $stored );
+			if ( null === $now || self::without_use( $now ) !== self::without_use( $meta )
+				|| ! self::delete_option_if( self::PUBLIC_KEY_META_OPTION, maybe_serialize( $now ) ) ) {
+				return 'key_changed';
+			}
 		}
-		self::delete_option_if( self::PUBLIC_KEY_OPTION, $stored );
-		delete_option( self::PUBLIC_KEY_SOURCE_OPTION );
 
 		self::record_event(
 			'public_key_removed',
@@ -720,6 +728,17 @@ class Exporter {
 			)
 		);
 		return '';
+	}
+
+	/**
+	 * Metadata without its last use time, to compare two reads of it.
+	 *
+	 * @param array $meta The metadata.
+	 * @return array
+	 */
+	private static function without_use( array $meta ) {
+		unset( $meta['last_used_at'] );
+		return $meta;
 	}
 
 	/**
