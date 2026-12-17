@@ -222,6 +222,64 @@ switch ( $wpcom_migration_scenario ) {
 		$response = wpcom_migration_e2e_request( $wpcom_migration_endpoint, wpcom_migration_e2e_signed_headers( $wpcom_migration_secret, $wpcom_migration_endpoint ) );
 		wpcom_migration_e2e_expect_status( $response, 403 );
 		wpcom_migration_e2e_expect_error_json( $response, 403, 'requires_key_auth' );
+
+		// Removing the key: the route exists and refuses whoever may not install.
+		$remove_url = $wpcom_migration_base_url . '/wp-json/wpcom-migration/v1/reprint/remove-public-key';
+		$response   = wpcom_migration_e2e_request( $wpcom_migration_base_url . '/wp-json/wpcom-migration/v1', array() );
+		if ( ! isset( wpcom_migration_e2e_expect_json( $response )['routes']['/wpcom-migration/v1/reprint/remove-public-key'] ) ) {
+			wpcom_migration_e2e_fail( 'Namespace index lacks remove-public-key: ' . $response['body'] );
+		}
+		$remove_body = array(
+			'public_key' => $second_public_key,
+			'blog_id'    => 123456,
+		);
+		$response    = wpcom_migration_e2e_request( $remove_url, array(), 'POST', $remove_body );
+		wpcom_migration_e2e_expect_status( $response, 401 );
+		wpcom_migration_e2e_expect_rest_error( $response, 'rest_forbidden' );
+		$response = wpcom_migration_e2e_request( $remove_url, wpcom_migration_e2e_basic_auth_headers( 'e2e-editor', WPCOM_MIGRATION_E2E_EDITOR_APP_PASSWORD ), 'POST', $remove_body );
+		wpcom_migration_e2e_expect_status( $response, 403 );
+		wpcom_migration_e2e_expect_rest_error( $response, 'rest_forbidden' );
+
+		// Malformed bodies: 400.
+		$malformed = array(
+			array( $remove_url, array( 'public_key' => $second_public_key ) ),
+			array( $remove_url, array( 'blog_id' => 123456 ) ),
+			array( $remove_url, array_merge( $remove_body, array( 'blog_id' => 0 ) ) ),
+			array( $remove_url, array_merge( $remove_body, array( 'blog_id' => 'abc' ) ) ),
+			array( $remove_url, array_merge( $remove_body, array( 'public_key' => 'not a key' ) ) ),
+		);
+		foreach ( $malformed as list( $url, $body ) ) {
+			$response = wpcom_migration_e2e_request( $url, $admin_headers, 'POST', $body );
+			wpcom_migration_e2e_expect_status( $response, 400 );
+		}
+
+		// The retired key is not removed; the installed one, sent with no
+		// blog_id, matches on the key alone.
+		$response = wpcom_migration_e2e_request( $remove_url, $admin_headers, 'POST', array_merge( $remove_body, array( 'public_key' => $public_key ) ) );
+		wpcom_migration_e2e_expect_status( $response, 200 );
+		if ( array(
+			'removed' => false,
+			'reason'  => 'key_mismatch',
+		) !== wpcom_migration_e2e_expect_json( $response ) ) {
+			wpcom_migration_e2e_fail( 'Removing a retired key should answer key_mismatch: ' . $response['body'] );
+		}
+		$response = wpcom_migration_e2e_request( $remove_url, $admin_headers, 'POST', $remove_body );
+		wpcom_migration_e2e_expect_status( $response, 200 );
+		if ( array( 'removed' => true ) !== wpcom_migration_e2e_expect_json( $response ) ) {
+			wpcom_migration_e2e_fail( 'Removing the installed key should answer removed: ' . $response['body'] );
+		}
+
+		// Gone: the export says not set up, and a second remove has nothing to do.
+		$response = wpcom_migration_e2e_request( $wpcom_migration_endpoint, wpcom_migration_e2e_key_signed_headers( $second_client, $wpcom_migration_endpoint ) );
+		wpcom_migration_e2e_expect_status( $response, 503 );
+		wpcom_migration_e2e_expect_error_json( $response, 503, 'no_keys_enrolled' );
+		$response = wpcom_migration_e2e_request( $remove_url, $admin_headers, 'POST', $remove_body );
+		if ( array(
+			'removed' => false,
+			'reason'  => 'no_key',
+		) !== wpcom_migration_e2e_expect_json( $response ) ) {
+			wpcom_migration_e2e_fail( 'A second remove should answer no_key: ' . $response['body'] );
+		}
 		break;
 
 	case 'connection':
