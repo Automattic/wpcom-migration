@@ -39,23 +39,20 @@ describe( 'Screen', () => {
 		expect( screen.getByText( /ready to preview/ ) ).toBeTruthy();
 	} );
 
-	it( 'progress: the percent, the steps and the message as text', () => {
-		const { container, screen } = draw( progressScreen( { percent: 42, message: 'Copying <uploads> & more', into_preview: false } ) );
+	it( 'progress: the percent and the steps', () => {
+		const { container, screen } = draw( progressScreen( { percent: 42, into_preview: false } ) );
 		const bar = screen.getByRole( 'progressbar' );
 		expect( bar.getAttribute( 'aria-valuenow' ) ).toBe( '42' );
 		expect( bar.getAttribute( 'aria-valuetext' ) ).toBe( '42% · Step 2 of 4: Checking your site' );
 		expect( ( container.querySelector( '.wpcom-migration-progress-bar__fill' ) as HTMLElement ).style.width ).toBe( '42%' );
 		expect( container.querySelectorAll( '.is-done' ) ).toHaveLength( 1 );
-		expect( screen.getByText( 'Copying <uploads> & more' ).getAttribute( 'aria-live' ) ).toBe( 'polite' );
 		expect( screen.getByText( /when it’s finished/ ) ).toBeTruthy();
 		expect( screen.queryByText( 'Add Migration Key' ) ).toBeNull();
 	} );
 
-	it( 'progress without a message: the live region is already in place, hidden', () => {
+	it( 'progress: shows no message of WordPress.com’s own', () => {
 		const { container } = draw( progressScreen() );
-		const message = container.querySelector( '.wpcom-migration-progress' ) as HTMLElement;
-		expect( message.getAttribute( 'aria-live' ) ).toBe( 'polite' );
-		expect( message.hidden ).toBe( true );
+		expect( container.querySelector( '.wpcom-migration-progress' ) ).toBeNull();
 	} );
 
 	it( 'says in words, not with a label on the arrow, that a link opens a new tab', () => {

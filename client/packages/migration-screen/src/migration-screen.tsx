@@ -108,14 +108,18 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 		const outcome = await request< StartAnswer >( { path: START_PATH, method: 'POST', data: { kind } } );
 		setBusy( null );
 
-		// The start was switched off: the server draws the screen now.
+		// The route is gone, as when the start was switched off: the form
+		// handler decides, and says why.
 		if ( outcome.kind === 'gone' ) {
-			browser.reload();
+			if ( ! postForm( latest.current.start_form ) ) {
+				browser.reload();
+			}
 			return;
 		}
 
-		// The session ended and no fresh nonce could be had: the form's nonce
-		// is as stale, so only a reload helps.
+		// The cookie still holds but no fresh nonce could be had: the form's
+		// nonce is as old, so only a reload helps. A session that ended
+		// answers rest_forbidden instead, and goes to the form below.
 		if ( outcome.kind === 'forbidden' && outcome.code === 'rest_cookie_invalid_nonce' ) {
 			setNotice( {
 				type: 'warning',
@@ -206,7 +210,7 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 		if ( focusWasInside.current && ( ! active || active === document.body ) ) {
 			focusHeading( root.current );
 		}
-	}, [ data, busy ] );
+	}, [ data, busy, notice ] );
 
 	const announced = data.screen === 'started' || data.screen === 'progress' ? stepText( data ) : '';
 

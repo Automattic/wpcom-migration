@@ -102,10 +102,6 @@ export function Progress( { data, attempt }: { data: ScreenData; attempt: number
 						);
 					} ) }
 				</ol>
-				{ /* Always there, as the server renders it, so the live region is in place before a message arrives. */ }
-				<p className="wpcom-migration-progress" aria-live="polite" hidden={ ! data.message }>
-					{ data.message }
-				</p>
 			</div>
 			<Sentence>
 				{ data.into_preview

@@ -51,7 +51,6 @@ export type ScreenId = DrawnScreen | 'set_up' | 'continue' | 'key_added' | 'conn
  */
 export interface ScreenData {
 	state: MigrationState | null;
-	message: string;
 	started: boolean;
 	assisted: boolean | null;
 	source_mismatch: boolean;

@@ -489,6 +489,9 @@ class Settings_Page {
 		foreach ( $buttons as $index => $button ) {
 			\Automattic\WPCOM_Migration\Connect_Page::render_wpcom_button( $button[0], $button[1], $start_here || 0 !== $index );
 		}
+		if ( 'attention' === $screen && $view['can_retry'] ) {
+			\Automattic\WPCOM_Migration\Migration_Start::render_start_button( __( 'Try again', 'wpcom-migration' ), 'retry', true );
+		}
 		if ( '' !== $view['key']['button'] ) {
 			echo '<a class="wpcom-migration-button wpcom-migration-button--secondary" href="' . esc_url( $view['key']['url'] ) . '">'
 				. esc_html( self::key_button_label( $view['key']['button'] ) )
@@ -496,7 +499,8 @@ class Settings_Page {
 		}
 		echo '</div>';
 
-		if ( $view['key']['link'] ) {
+		// With a try left, Try again is the way on, not the key.
+		if ( $view['key']['link'] && ! $view['can_retry'] ) {
 			echo '<p class="wpcom-migration-description">' . self::key_link() . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- key_link() escapes.
 		}
 	}
@@ -505,8 +509,8 @@ class Settings_Page {
 	 * Renders a migration on its way: a start from here not yet running
 	 * (started), or one WordPress.com reports being prepared or copied
 	 * (progress). There is nothing for the user to do on WordPress.com
-	 * meanwhile, so no button: a progress bar, the steps, WordPress.com's
-	 * progress message, and a link to follow it there. For a start not yet
+	 * meanwhile, so no button: a progress bar, the plugin's own steps, and a
+	 * link to follow it there. For a start not yet
 	 * running, a quiet link to the migration key too: the way on if
 	 * WordPress.com can't install the key itself.
 	 *
@@ -520,7 +524,6 @@ class Settings_Page {
 		$steps   = $view['steps'];
 		$step    = $view['step'];
 		$percent = $view['percent'];
-		$message = $view['message'];
 		$formats = self::progress_formats();
 
 		self::render_sentence( __( 'Your migration is under way. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
@@ -550,10 +553,6 @@ class Settings_Page {
 			echo esc_html( $label ) . '</li>';
 		}
 		echo '</ol>';
-
-		echo '<p class="wpcom-migration-progress" aria-live="polite"' . ( '' === $message ? ' hidden' : '' ) . '>'
-			. esc_html( $message )
-			. '</p>';
 		echo '</div>';
 
 		self::render_sentence(

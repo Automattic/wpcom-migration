@@ -63,6 +63,8 @@ This plugin moves your site to WordPress.com, a service run by Automattic, so it
 
 WordPress.com's [Terms of Service](https://wordpress.com/tos/) and [Privacy Policy](https://automattic.com/privacy/) apply.
 
+The plugin also carries code from BlogVault, which ran WordPress.com's earlier migration service. It does nothing until that service connects to your site with requests signed by BlogVault's key. After that, the plugin tells BlogVault (migrate.blogvault.net) when it's activated or deactivated, sending your site's addresses, its server's IP address and its install path, and may fetch a migration's instructions from BlogVault. BlogVault's [Terms of Service](https://blogvault.net/tos/) and [Privacy Policy](https://blogvault.net/privacy/) apply.
+
 == Changelog ==
 = 6.79 =
 * Fix a code comment that blocked the plugin release (#35)

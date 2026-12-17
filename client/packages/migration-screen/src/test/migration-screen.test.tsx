@@ -243,17 +243,29 @@ describe( 'starting', () => {
 		expect( shown( container ) ).toBe( 'start' );
 	} );
 
-	it( 'reloads when the start route is gone, as when the start was switched off', async () => {
+	it( 'posts the form when the start route is gone, as when the start was switched off', async () => {
 		serve( { start: [ answer( { code: 'rest_no_route' }, 404 ) ] } );
 		const { container, screen } = draw( startScreen() );
 
 		await press( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) );
 
-		expect( browser.reload ).toHaveBeenCalledTimes( 1 );
+		expect( browser.submit ).toHaveBeenCalledTimes( 1 );
+		expect( ( vi.mocked( browser.submit ).mock.calls[ 0 ][ 0 ].elements.namedItem( 'kind' ) as HTMLInputElement ).value ).toBe( 'start' );
+		expect( browser.reload ).not.toHaveBeenCalled();
 		expect( container.querySelector( '.components-notice' ) ).toBeNull();
 	} );
 
-	it( 'asks for a reload, without posting the form, once the session has ended', async () => {
+	it( 'reloads when the start route is gone and there is no form to post', async () => {
+		serve( { start: [ answer( { code: 'rest_no_route' }, 404 ) ] } );
+		const { screen } = draw( startScreen( { start_form: null } ) );
+
+		await press( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) );
+
+		expect( browser.submit ).not.toHaveBeenCalled();
+		expect( browser.reload ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'asks for a reload, without posting the form, when no fresh nonce can be had', async () => {
 		serve( {
 			start: [ answer( { code: 'rest_cookie_invalid_nonce' }, 403 ) ],
 			nonce: [ () => new Response( '0', { status: 400 } ) ],
@@ -525,7 +537,7 @@ describe( 'polling', () => {
 	it( 'announces the step only when it changes', async () => {
 		serve( {
 			status: [
-				answer( progressScreen( { step: 2, percent: 30, message: 'Copying media' } ) ),
+				answer( progressScreen( { step: 2, percent: 30 } ) ),
 				answer( progressScreen( { step: 3, percent: 60 } ) ),
 			],
 		} );
@@ -533,8 +545,7 @@ describe( 'polling', () => {
 		const region = container.querySelector( '.screen-reader-text[aria-live="polite"]' ) as HTMLElement;
 		expect( region.hidden ).toBe( false );
 		expect( region.textContent ).toBe( 'Step 2 of 4: Checking your site' );
-		// The step's announcer, and the message's own region.
-		expect( container.querySelectorAll( '[aria-live]' ) ).toHaveLength( 2 );
+		expect( container.querySelectorAll( '[aria-live]' ) ).toHaveLength( 1 );
 
 		const changes: MutationRecord[] = [];
 		const observer = new MutationObserver( ( records ) => changes.push( ...records ) );
