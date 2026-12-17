@@ -231,7 +231,7 @@ class Screen_State {
 
 		if ( 'started' === $screen || 'progress' === $screen ) {
 			$shown                   = 'started' === $screen ? Migration_Status::shown() : $current;
-			$view['links']['follow'] = null !== $shown && '' !== $shown['manage_url'] ? $shown['manage_url'] : Connect_Page::continue_url();
+			$view['links']['follow'] = null !== $shown && '' !== $shown['manage_url'] ? $shown['manage_url'] : esc_url_raw( Connect_Page::continue_url() );
 			$view['into_preview']    = 'started' === $screen || Migration_Start::owns( $current );
 			// Until it runs, the key is how to go on if WordPress.com can't
 			// install it.
@@ -240,7 +240,7 @@ class Screen_State {
 		}
 
 		if ( null !== $current && in_array( $screen, array( 'ready', 'attention', 'expired', 'preview', 'kept', 'completed' ), true ) ) {
-			$view['links']['continue'] = '' !== $current['manage_url'] ? $current['manage_url'] : Connect_Page::continue_url();
+			$view['links']['continue'] = '' !== $current['manage_url'] ? $current['manage_url'] : esc_url_raw( Connect_Page::continue_url() );
 			$offer_key                 = 'ready' === $screen;
 
 			if ( 'attention' === $screen ) {
