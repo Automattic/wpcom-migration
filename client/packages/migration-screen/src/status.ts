@@ -66,7 +66,7 @@ export interface ScreenData {
 	poll: boolean;
 	can_retry: boolean;
 	/** The Migrate form's fields, for when the start route refuses the browser. */
-	start_form: { url: string; action: string; nonce: string } | null;
+	start_form: { url: string; action: string; nonce: string; kind: 'start' | 'retry' } | null;
 	key: {
 		url: string;
 		button: '' | 'add' | 'manage' | 'instead';

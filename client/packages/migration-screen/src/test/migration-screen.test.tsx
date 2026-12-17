@@ -11,6 +11,7 @@ interface Call {
 	url: string;
 	method: string;
 	nonce: string | undefined;
+	body: string | undefined;
 }
 
 let calls: Call[] = [];
@@ -51,7 +52,7 @@ function serve( routes: { start?: Handler[]; status?: Handler[]; nonce?: Handler
 		vi.fn( async ( input: RequestInfo | URL, init: RequestInit = {} ) => {
 			const url = String( input );
 			const headers = ( init.headers ?? {} ) as Record< string, string >;
-			calls.push( { url, method: init.method ?? 'GET', nonce: headers[ 'X-WP-Nonce' ] } );
+			calls.push( { url, method: init.method ?? 'GET', nonce: headers[ 'X-WP-Nonce' ], body: init.body as string | undefined } );
 			let queue = queues.status;
 			if ( url.includes( 'rest-nonce' ) ) {
 				queue = queues.nonce;
@@ -104,6 +105,7 @@ describe( 'starting', () => {
 		const button = screen.getByRole( 'button', { name: 'Creating your preview site…' } ) as HTMLButtonElement;
 		expect( button.disabled ).toBe( true );
 		expect( calls[ 0 ] ).toMatchObject( { method: 'POST', nonce: 'aaaaaaaaaa' } );
+		expect( JSON.parse( calls[ 0 ].body ?? '{}' ) ).toEqual( { kind: 'start' } );
 
 		await act( async () => {
 			release( json( startAnswer() ) );
@@ -182,6 +184,7 @@ describe( 'starting', () => {
 		expect( form.action ).toBe( START_FORM.url );
 		expect( ( form.elements.namedItem( 'action' ) as HTMLInputElement ).value ).toBe( START_FORM.action );
 		expect( ( form.elements.namedItem( '_wpnonce' ) as HTMLInputElement ).value ).toBe( START_FORM.nonce );
+		expect( ( form.elements.namedItem( 'kind' ) as HTMLInputElement ).value ).toBe( 'start' );
 	} );
 
 	it( 'refreshes an expired nonce once and starts', async () => {
@@ -253,6 +256,7 @@ describe( 'Try again', () => {
 		await press( screen.getByRole( 'button', { name: 'Try again' } ) );
 
 		expect( calls[ 0 ] ).toMatchObject( { method: 'POST' } );
+		expect( JSON.parse( calls[ 0 ].body ?? '{}' ) ).toEqual( { kind: 'retry' } );
 		expect( screen.queryByRole( 'button', { name: 'Try again' } ) ).toBeNull();
 		expect( container.querySelector( 'a.wpcom-migration-text-link' )?.getAttribute( 'href' ) ).toBe( KEY_URL );
 	} );

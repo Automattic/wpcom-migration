@@ -105,7 +105,7 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 		setBusy( kind );
 		setNotice( null );
 
-		const outcome = await request< StartAnswer >( { path: START_PATH, method: 'POST' } );
+		const outcome = await request< StartAnswer >( { path: START_PATH, method: 'POST', data: { kind } } );
 		setBusy( null );
 
 		if ( outcome.kind === 'forbidden' ) {
@@ -207,6 +207,7 @@ function postForm( form: ScreenData[ 'start_form' ] ): boolean {
 	for ( const [ name, value ] of [
 		[ 'action', form.action ],
 		[ '_wpnonce', form.nonce ],
+		[ 'kind', form.kind ],
 	] ) {
 		const input = document.createElement( 'input' );
 		input.type = 'hidden';

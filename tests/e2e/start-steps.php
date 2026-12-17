@@ -2382,8 +2382,9 @@ function wpcom_migration_e2e_second_admin() {
  * counts reset. The handler exits.
  *
  * @param string $method POST, or GET to check it's refused.
+ * @param array  $fields Fields to post besides the action and nonce.
  */
-function wpcom_migration_e2e_post_start( $method = 'POST' ) {
+function wpcom_migration_e2e_post_start( $method = 'POST', array $fields = array() ) {
 	add_filter( 'wpcom_migration_start_enabled', '__return_true' );
 
 	delete_option( 'wpcom_migration_e2e_last_redirect' );
@@ -2410,7 +2411,7 @@ function wpcom_migration_e2e_post_start( $method = 'POST' ) {
 		}
 	);
 
-	wpcom_migration_e2e_post( Migration_Start::START_ACTION, array() );
+	wpcom_migration_e2e_post( Migration_Start::START_ACTION, $fields );
 	$_SERVER['REQUEST_METHOD'] = $method;
 	( new Migration_Start() )->handle_start();
 }

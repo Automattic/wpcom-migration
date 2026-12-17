@@ -35,7 +35,8 @@ export function screenData( overrides: Partial< ScreenData > = {} ): ScreenData 
 	return { ...base, ...overrides } as ScreenData & { screen: DrawnScreen };
 }
 
-export const START_FORM = { url: 'http://example.test/wp-admin/admin-post.php', action: 'wpcom_migration_start', nonce: 'abcdef0123' };
+export const START_FORM = { url: 'http://example.test/wp-admin/admin-post.php', action: 'wpcom_migration_start', nonce: 'abcdef0123', kind: 'start' as const };
+export const RETRY_FORM = { ...START_FORM, kind: 'retry' as const };
 
 export function startScreen( overrides: Partial< ScreenData > = {} ) {
 	return screenData( { screen: 'start', key: { url: KEY_URL, button: 'add', link: false, stored: false }, start_form: START_FORM, ...overrides } );
@@ -71,7 +72,7 @@ export function failedScreen( overrides: Partial< ScreenData > = {} ) {
 		state: 'failed',
 		poll: true,
 		can_retry: true,
-		start_form: START_FORM,
+		start_form: RETRY_FORM,
 		error: 'The copy stopped.',
 		key: { url: KEY_URL, button: '', link: true, stored: false },
 		links: { continue: MANAGE_URL, follow: '', preview: '', connect: '', site: '' },

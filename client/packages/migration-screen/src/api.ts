@@ -16,13 +16,14 @@ export type Outcome< T > =
 interface RequestOptions {
 	path: string;
 	method?: 'GET' | 'POST';
+	data?: Record< string, string >;
 }
 
 /**
  * Calls a route. parse: false keeps apiFetch from refreshing the nonce on
  * its own, which retries without a limit.
  *
- * @param options   The path and method.
+ * @param options   The path, method and any body.
  * @param refreshed Whether the nonce was already refreshed for this request.
  */
 export async function request< T >( options: RequestOptions, refreshed = false ): Promise< Outcome< T > > {

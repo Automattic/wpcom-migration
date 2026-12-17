@@ -103,6 +103,35 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			wpcom_migration_e2e_expect_retry( $step );
 			break;
 
+		case 'retry-form-stale':
+			// A Migrate form with no kind, posted over a failure.
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 779 ) );
+			wpcom_migration_e2e_post_start(); // Redirects and exits.
+			break;
+
+		case 'retry-form-stale-check':
+			wpcom_migration_e2e_expect_turned_away( $step );
+			break;
+
+		case 'retry-form':
+			wpcom_migration_e2e_answer(
+				200,
+				array(
+					'state' => 'running',
+					'site'  => array( 'blog_id' => 779 ),
+				)
+			);
+			wpcom_migration_e2e_post_start( 'POST', array( Migration_Start::KIND_FIELD => 'retry' ) ); // Redirects and exits.
+			break;
+
+		case 'retry-form-check':
+			wpcom_migration_e2e_expect_redirect( 'started', '', $step );
+			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
+			Migration_Start::forget_all();
+			wpcom_migration_e2e_status( null );
+			break;
+
 		case 'off-start-disabled':
 			// With the start off, the filter does nothing and the generated
 			// registration never loads.
@@ -460,9 +489,10 @@ function wpcom_migration_e2e_unconnected_admin() {
  * @param string      $method The HTTP method.
  * @param bool|null   $cookie True for the current user's logged-in cookie,
  *                            false for none, null to keep the one set.
+ * @param string|null $kind   The kind to send, or null for none.
  * @return WP_REST_Response
  */
-function wpcom_migration_e2e_start_route( $nonce, $method = 'POST', $cookie = true ) {
+function wpcom_migration_e2e_start_route( $nonce, $method = 'POST', $cookie = true, $kind = null ) {
 	if ( true === $cookie ) {
 		$_COOKIE[ LOGGED_IN_COOKIE ] = wpcom_migration_e2e_logged_in_cookie( get_current_user_id() );
 	} elseif ( false === $cookie ) {
@@ -479,21 +509,26 @@ function wpcom_migration_e2e_start_route( $nonce, $method = 'POST', $cookie = tr
 		$_SERVER['HTTP_X_WP_NONCE'] = true === $nonce ? wp_create_nonce( 'wp_rest' ) : $nonce;
 	}
 
-	return rest_do_request( new WP_REST_Request( $method, '/wpcom-migration/v1/migration/start' ) );
+	$request = new WP_REST_Request( $method, '/wpcom-migration/v1/migration/start' );
+	if ( null !== $kind ) {
+		$request->set_param( Migration_Start::KIND_FIELD, $kind );
+	}
+	return rest_do_request( $request );
 }
 
 /**
  * Calls the start route with the nonce and fails unless it returns a 200
  * with exactly result, code, plain-text message and status.
  *
- * @param string $result The expected result.
- * @param string $code   The expected error code, or ''.
- * @param string $step   Step name, for the message.
+ * @param string      $result The expected result.
+ * @param string      $code   The expected error code, or ''.
+ * @param string      $step   Step name, for the message.
+ * @param string|null $kind   The kind to send, or null for none.
  * @return array The answer.
  * @throws RuntimeException When it differs.
  */
-function wpcom_migration_e2e_expect_start_answer( $result, $code, $step ) {
-	$response = wpcom_migration_e2e_start_route( true );
+function wpcom_migration_e2e_expect_start_answer( $result, $code, $step, $kind = null ) {
+	$response = wpcom_migration_e2e_start_route( true, 'POST', true, $kind );
 	wpcom_migration_e2e_expect_rest_status( $response, 200, $step );
 	$data = $response->get_data();
 
@@ -576,7 +611,7 @@ function wpcom_migration_e2e_key_actions() {
 }
 
 /**
- * A failed migration, as WordPress.com reports it.
+ * A failed migration into a live preview, as WordPress.com reports it.
  *
  * @param int   $blog_id The site on WordPress.com.
  * @param array $extra   Fields to add or replace.
@@ -585,11 +620,15 @@ function wpcom_migration_e2e_key_actions() {
 function wpcom_migration_e2e_failed( $blog_id, array $extra = array() ) {
 	return array_merge(
 		array(
-			'state' => 'failed',
-			'error' => array( 'message' => 'The copy stopped.' ),
-			'site'  => array(
+			'state'   => 'failed',
+			'error'   => array( 'message' => 'The copy stopped.' ),
+			'site'    => array(
 				'blog_id'    => $blog_id,
 				'manage_url' => WPCOM_MIGRATION_E2E_MANAGE_URL,
+			),
+			'preview' => array(
+				'share_url'  => 'https://preview-e2e.wordpress.com/?share=abc',
+				'expires_at' => gmdate( 'c', time() + DAY_IN_SECONDS ),
 			),
 		),
 		$extra
@@ -749,8 +788,8 @@ function wpcom_migration_e2e_expect_screens( $step ) {
 }
 
 /**
- * Checks Try again: offered on a failed migration not with the team, and
- * no longer once a start was answered with the failure.
+ * Checks Try again: offered on a failed migration into a live preview, not
+ * with the team, and no longer once a start was answered with the failure.
  *
  * @param string $step Step name, for the message.
  * @throws RuntimeException When it differs.
@@ -761,7 +800,7 @@ function wpcom_migration_e2e_expect_retry( $step ) {
 
 	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 777 ) );
 	$view = Migration_Status::rest_status()->get_data();
-	if ( 'attention' !== $view['screen'] || true !== $view['can_retry'] || Migration_Start::START_ACTION !== $view['start_form']['action'] || true !== $view['key']['link'] ) {
+	if ( 'attention' !== $view['screen'] || true !== $view['can_retry'] || Migration_Start::START_ACTION !== $view['start_form']['action'] || 'retry' !== $view['start_form']['kind'] || true !== $view['key']['link'] ) {
 		throw new RuntimeException( "Step '$step': a failed migration should offer Try again: " . wp_json_encode( $view ) );
 	}
 
@@ -771,8 +810,27 @@ function wpcom_migration_e2e_expect_retry( $step ) {
 	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 777, array( 'assisted' => true ) ) );
 	wpcom_migration_e2e_expect_equals( false, Migration_Status::rest_status()->get_data()['can_retry'], $step );
 
-	// WordPress.com answers with the failure: no try left, and the key link.
+	// No preview, as for a migration set up with a pasted key, or an expired
+	// one: a start would create a new preview site, so none is offered or sent.
+	$expired = array(
+		'preview' => array(
+			'share_url'  => 'https://preview-e2e.wordpress.com/?share=abc',
+			'expires_at' => gmdate( 'c', time() - HOUR_IN_SECONDS ),
+		),
+	);
+	foreach ( array( array( 'preview' => null ), $expired ) as $extra ) {
+		wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 777, $extra ) );
+		wpcom_migration_e2e_expect_equals( false, Migration_Status::rest_status()->get_data()['can_retry'], $step );
+		wpcom_migration_e2e_expect_start_answer( 'not_offered', '', $step, 'retry' );
+		wpcom_migration_e2e_expect_requests( 'start', 0, $step );
+	}
+
+	// A Migrate post from an older page doesn't try a failure again.
 	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 777 ) );
+	wpcom_migration_e2e_expect_start_answer( 'not_offered', '', $step );
+	wpcom_migration_e2e_expect_requests( 'start', 0, $step );
+
+	// WordPress.com answers with the failure: no try left, and the key link.
 	wpcom_migration_e2e_answer(
 		200,
 		array(
@@ -780,7 +838,7 @@ function wpcom_migration_e2e_expect_retry( $step ) {
 			'site'  => array( 'blog_id' => 777 ),
 		)
 	);
-	$data = wpcom_migration_e2e_expect_start_answer( 'refused', Migration_Start::RETRY_UNAVAILABLE_CODE, $step );
+	$data = wpcom_migration_e2e_expect_start_answer( 'refused', Migration_Start::RETRY_UNAVAILABLE_CODE, $step, 'retry' );
 	wpcom_migration_e2e_expect_equals( 'WordPress.com couldn\'t try your migration again. You can still migrate by copying over the migration key: Add Migration Key.', $data['message'], $step );
 	wpcom_migration_e2e_expect_equals( 'error', $data['type'], $step );
 	wpcom_migration_e2e_expect_equals( wpcom_migration_e2e_key_actions(), $data['actions'], $step );
@@ -792,19 +850,23 @@ function wpcom_migration_e2e_expect_retry( $step ) {
 	}
 
 	// Pressed again from an older page: not sent.
-	wpcom_migration_e2e_expect_start_answer( 'not_offered', '', $step );
+	wpcom_migration_e2e_expect_start_answer( 'not_offered', '', $step, 'retry' );
 	wpcom_migration_e2e_expect_requests( 'start', 0, $step );
 
-	// Another site's failure may be tried.
-	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 778 ) );
+	// Once that site runs again, a later failure may be tried.
+	wpcom_migration_e2e_status( array( 'state' => 'running' ) + wpcom_migration_e2e_failed( 777 ) );
+	Migration_Status::rest_status();
+	wpcom_migration_e2e_expect_equals( false, get_option( Migration_Start::RETRY_SPENT_OPTION ), $step );
+	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 777 ) );
 	wpcom_migration_e2e_expect_equals( true, Migration_Status::rest_status()->get_data()['can_retry'], $step );
 
-	// A stored key doesn't stop it: WordPress.com installed it for the run.
+	// Another site's failure may be tried, with the key WordPress.com
+	// installed for the run that failed still stored.
+	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 778 ) );
 	Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
-	wpcom_migration_e2e_expect_equals( true, Migration_Start::can_retry(), $step );
-	Exporter::discard_credentials();
+	wpcom_migration_e2e_expect_equals( true, Migration_Status::rest_status()->get_data()['can_retry'], $step );
 
-	// WordPress.com tries again: started.
+	// WordPress.com tries again: started, though that key is still stored.
 	wpcom_migration_e2e_answer(
 		200,
 		array(
@@ -812,13 +874,30 @@ function wpcom_migration_e2e_expect_retry( $step ) {
 			'site'  => array( 'blog_id' => 778 ),
 		)
 	);
-	wpcom_migration_e2e_expect_start_answer( 'started', '', $step );
+	wpcom_migration_e2e_expect_start_answer( 'started', '', $step, 'retry' );
 	wpcom_migration_e2e_expect_requests( 'start', 1, $step );
 	if ( ! Migration_Start::is_started() || Migration_Start::can_retry() ) {
 		throw new RuntimeException( "Step '$step': a try should be under way, and not offered again." );
 	}
 
+	// Until the try runs, the status still says failed: the started screen,
+	// with no Try again, and a second press isn't sent.
+	$view = Migration_Status::rest_status()->get_data();
+	if ( 'started' !== $view['screen'] || false !== $view['can_retry'] ) {
+		throw new RuntimeException( "Step '$step': a try not yet running should show the started screen: " . wp_json_encode( $view ) );
+	}
+	wpcom_migration_e2e_expect_start_answer( 'not_offered', '', $step, 'retry' );
+	wpcom_migration_e2e_expect_requests( 'start', 0, $step );
+	wpcom_migration_e2e_expect_equals( false, get_option( Migration_Start::RETRY_SPENT_OPTION ), $step );
+
+	// The try's new key ends the start.
+	Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
+	wpcom_migration_e2e_expect_equals( false, Migration_Start::is_started(), $step );
+	Exporter::discard_credentials();
+
 	// Deactivation forgets the spent try with the start.
+	update_option( Migration_Start::RETRY_SPENT_OPTION, 778, false );
+	update_option( Migration_Start::STARTED_OPTION, array( 'started_at' => time() ), false );
 	Migration_Start::forget_all();
 	if ( false !== get_option( Migration_Start::RETRY_SPENT_OPTION ) || false !== get_option( Migration_Start::STARTED_OPTION ) ) {
 		throw new RuntimeException( "Step '$step': forget_all() should delete the start and the spent try." );

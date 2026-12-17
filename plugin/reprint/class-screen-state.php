@@ -95,6 +95,9 @@ class Screen_State {
 
 		$user_connected = $with_connection && Connection::is_user_connected();
 		$current        = $user_connected ? Migration_Status::current() : null;
+		if ( $user_connected ) {
+			Migration_Start::note_status( $current );
+		}
 
 		if ( $with_connection ) {
 			$shown    = Migration_Status::shown();
@@ -140,12 +143,14 @@ class Screen_State {
 		}
 
 		// A start from here is set up on WordPress.com before it runs: until
-		// it runs, the screen still says it started.
-		$reported      = $user_connected && Migration_Status::reports_migration() ? $current : null;
-		$started_ready = null !== $reported && 'ready' === $reported['state'] && Migration_Start::owns( $reported );
-		$started       = $user_connected && Migration_Start::is_enabled() && Migration_Start::is_started();
+		// it runs, the screen still says it started. A retry's status stays
+		// failed until it runs.
+		$reported = $user_connected && Migration_Status::reports_migration() ? $current : null;
+		$not_run  = null !== $reported && Migration_Start::owns( $reported )
+			&& ( 'ready' === $reported['state'] || ( 'failed' === $reported['state'] && Migration_Start::is_retrying() ) );
+		$started  = $user_connected && Migration_Start::is_enabled() && Migration_Start::is_started();
 
-		if ( $started && ( null === $reported || $started_ready ) ) {
+		if ( $started && ( null === $reported || $not_run ) ) {
 			return 'started';
 		}
 
@@ -248,7 +253,7 @@ class Screen_State {
 				$view['key']['link'] = 'failed' === $current['state'] && ! $offer_key && ! $has_key;
 				$view['can_retry']   = Migration_Start::can_retry();
 				if ( $view['can_retry'] ) {
-					$view['start_form'] = self::start_form();
+					$view['start_form'] = self::start_form( 'retry' );
 				}
 			} elseif ( 'preview' === $screen ) {
 				$view['links']['preview'] = $current['preview']['share_url'];
@@ -278,7 +283,7 @@ class Screen_State {
 		}
 
 		if ( 'start' === $screen ) {
-			$view['start_form'] = self::start_form();
+			$view['start_form'] = self::start_form( 'start' );
 		}
 
 		return $view;
@@ -286,15 +291,17 @@ class Screen_State {
 
 	/**
 	 * What the Migrate form posts, for a browser that can't use the start
-	 * route: { url, action, nonce }.
+	 * route: { url, action, nonce, kind }.
 	 *
+	 * @param string $kind start or retry.
 	 * @return array
 	 */
-	private static function start_form() {
+	private static function start_form( $kind ) {
 		return array(
 			'url'    => admin_url( 'admin-post.php' ),
 			'action' => Migration_Start::START_ACTION,
 			'nonce'  => wp_create_nonce( Migration_Start::START_ACTION ),
+			'kind'   => $kind,
 		);
 	}
 }
