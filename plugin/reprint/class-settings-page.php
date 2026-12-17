@@ -285,6 +285,9 @@ class Settings_Page {
 	 * connected user starts it here (start) or is sent on to WordPress.com
 	 * (set_up, continue); anyone else is asked to connect, with the key as
 	 * the fallback (connect), or sent on with the key they added (key_added).
+	 * Where a start could follow, connecting reads "Connect and migrate".
+	 * Without the script, a start after connecting waits for the Migrate
+	 * button.
 	 *
 	 * @param array $view The view.
 	 */
@@ -330,6 +333,9 @@ class Settings_Page {
 				'Migration key added. Head over to %s to start and manage the migration. This site will stay online while it\'s copied.'
 			);
 			self::render_sentence( __( 'Keep this plugin active until the migration is done. We\'ll email you when it\'s finished.', 'wpcom-migration' ) );
+		} elseif ( $view['connect_start'] ) {
+			self::render_sentence( __( 'WordPress.com copies your posts, pages, media, themes, plugins, and settings into a free preview site. This site will stay online while we copy it.', 'wpcom-migration' ) );
+			self::render_sentence( __( 'Connect this site to your WordPress.com account to set up your migration. Can\'t connect? Copy over the migration key instead.', 'wpcom-migration' ) );
 		} else {
 			self::render_sentence( __( 'WordPress.com copies your posts, pages, media, themes, plugins, and settings. This site will stay online while we copy it.', 'wpcom-migration' ) );
 			self::render_sentence( __( 'Connect this site to your WordPress.com account, then start the migration on WordPress.com. Can\'t connect? Copy over the migration key instead.', 'wpcom-migration' ) );
@@ -347,7 +353,7 @@ class Settings_Page {
 				$section->render_continue_button();
 				$section->render_connect_button( true );
 			} else {
-				$section->render_connect_button();
+				$section->render_connect_button( false, $view['connect_start'] );
 			}
 		}
 		echo '<a class="wpcom-migration-button wpcom-migration-button--secondary" href="' . esc_url( $view['key']['url'] ) . '">'

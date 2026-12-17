@@ -69,6 +69,13 @@ export interface ScreenData {
 	can_retry: boolean;
 	/** The Migrate form's fields, for when the start route refuses the browser. */
 	start_form: { url: string; action: string; nonce: string; kind: 'start' | 'retry' } | null;
+	/** Whether the connect screen's button reads "Connect and migrate". */
+	connect_start: boolean;
+	/**
+	 * Whether to start at once: the user pressed "Connect and migrate" and
+	 * has just come back connected. Only ever true in the page's preload.
+	 */
+	start_after_connect: boolean;
 	key: {
 		url: string;
 		button: '' | 'add' | 'manage' | 'instead';

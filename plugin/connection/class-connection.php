@@ -79,6 +79,9 @@ class Connection {
 	 * @param WP_Error $error The authorization error.
 	 */
 	public static function on_authorize_error( $error ) {
+		// The connect was abandoned: no start follows a later one.
+		Start_After_Connect::forget();
+
 		self::record_event(
 			'authorize_failed',
 			array( 'code' => is_wp_error( $error ) ? $error->get_error_code() : 'unknown' )
@@ -250,13 +253,15 @@ class Connection {
 	}
 
 	/**
-	 * Disconnects the current site and forgets its stored statuses and any
-	 * destinations earlier versions stored.
+	 * Disconnects the current site and forgets its stored statuses, any
+	 * destinations earlier versions stored, and any "Connect and migrate"
+	 * requests.
 	 */
 	public static function leave_site() {
 		self::disconnect();
 		Continue_Url::forget_all();
 		Migration_Status::forget_all();
+		Start_After_Connect::forget_all();
 	}
 
 	/**
@@ -275,6 +280,7 @@ class Connection {
 
 		Continue_Url::forget();
 		Migration_Status::forget();
+		Start_After_Connect::forget();
 
 		if ( $was_connected && ! self::is_site_connected() ) {
 			self::record_event( 'disconnected', array( 'user_id' => get_current_user_id() ) );

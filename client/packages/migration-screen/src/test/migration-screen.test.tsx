@@ -80,6 +80,16 @@ function draw( initial: ScreenData ) {
 	return { container, screen: within( container ) };
 }
 
+function drawWithRerender( initial: ScreenData ) {
+	type Initial = Parameters< typeof MigrationScreen >[ 0 ][ 'initial' ];
+	const result = render( <MigrationScreen initial={ initial as Initial } /> );
+	return {
+		container: result.container,
+		screen: within( result.container ),
+		rerender: ( next: ScreenData ) => result.rerender( <MigrationScreen initial={ next as Initial } /> ),
+	};
+}
+
 const shown = ( container: HTMLElement ) => container.querySelector( '[data-screen]' )?.getAttribute( 'data-screen' );
 
 async function wait( seconds: number ) {
@@ -231,6 +241,62 @@ describe( 'starting', () => {
 
 		expect( container.querySelector( '.components-notice.is-error' )?.textContent ).toContain( 'Error code: fetch_error.' );
 		expect( shown( container ) ).toBe( 'start' );
+	} );
+} );
+
+describe( 'starting after connecting', () => {
+	const startCalls = () => calls.filter( ( call ) => call.url.includes( '/migration/start' ) );
+
+	it( 'starts once, without a press, when the user comes back from "Connect and migrate"', async () => {
+		let release: ( response: Response ) => void = () => {};
+		serve( { start: [ () => new Promise( ( resolve ) => ( release = resolve ) ) ] } );
+		const { container, screen, rerender } = drawWithRerender( startScreen( { start_after_connect: true } ) );
+		await wait( 0 );
+
+		expect( startCalls() ).toHaveLength( 1 );
+		expect( startCalls()[ 0 ] ).toMatchObject( { method: 'POST', nonce: 'aaaaaaaaaa' } );
+		expect( JSON.parse( startCalls()[ 0 ].body ?? '{}' ) ).toEqual( { kind: 'start' } );
+		expect( ( screen.getByRole( 'button', { name: 'Creating your preview site…' } ) as HTMLButtonElement ).disabled ).toBe( true );
+
+		// Drawn again with the same data, it doesn't start a second time.
+		rerender( startScreen( { start_after_connect: true } ) );
+		await wait( 0 );
+		expect( startCalls() ).toHaveLength( 1 );
+
+		await act( async () => {
+			release( json( startAnswer() ) );
+			await vi.advanceTimersByTimeAsync( 0 );
+		} );
+		expect( shown( container ) ).toBe( 'started' );
+		expect( startCalls() ).toHaveLength( 1 );
+	} );
+
+	it( 'leaves the Migrate button after a failed start, and doesn’t try again by itself', async () => {
+		serve( { start: [ () => Promise.reject( new TypeError( 'Failed to fetch' ) ) ] } );
+		const { container, screen } = draw( startScreen( { start_after_connect: true } ) );
+		await wait( 0 );
+
+		expect( container.querySelector( '.components-notice.is-error' )?.textContent ).toContain( 'Error code: fetch_error.' );
+		expect( ( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) as HTMLButtonElement ).disabled ).toBe( false );
+		await wait( 120 );
+		expect( startCalls() ).toHaveLength( 1 );
+	} );
+
+	it( 'waits for a press without the flag', async () => {
+		serve( {} );
+		const { screen } = draw( startScreen() );
+		await wait( 60 );
+
+		expect( calls ).toHaveLength( 0 );
+		expect( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) ).toBeTruthy();
+	} );
+
+	it( 'starts nothing on a screen other than the start screen', async () => {
+		serve( { status: [ answer( readyScreen() ) ] } );
+		draw( readyScreen( { start_after_connect: true } ) );
+		await wait( 0 );
+
+		expect( startCalls() ).toHaveLength( 0 );
 	} );
 } );
 
