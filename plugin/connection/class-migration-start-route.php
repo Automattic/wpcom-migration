@@ -9,6 +9,7 @@ namespace Automattic\WPCOM_Migration;
 
 use Automattic\Jetpack\Connection\Rest_Authentication;
 use Automattic\WPCOM_Migration\Reprint\REST_Controller;
+use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
 
@@ -42,6 +43,13 @@ class Migration_Start_Route {
 					'methods'             => WP_REST_Server::CREATABLE,
 					'callback'            => array( __CLASS__, 'rest_start' ),
 					'permission_callback' => array( __CLASS__, 'permission_check' ),
+					'args'                => array(
+						Migration_Start::KIND_FIELD => array(
+							'type'    => 'string',
+							'enum'    => array( 'start', 'retry' ),
+							'default' => 'start',
+						),
+					),
 				),
 			)
 		);
@@ -82,14 +90,18 @@ class Migration_Start_Route {
 	 * - code: WordPress.com's error code for a failure, else ''.
 	 * - message: the form handler's notice as plain text, never
 	 *   WordPress.com's own message.
+	 * - type: the notice's type: success, warning or error, or '' for none.
+	 * - actions: [ { label, url } ], the links the plain text loses, such as
+	 *   the migration key's.
 	 * - status: the status route's current answer, saving a second request.
 	 *
 	 * No credentials: WordPress.com installs the export key separately.
 	 *
+	 * @param WP_REST_Request $request The request: kind is start or retry.
 	 * @return WP_REST_Response
 	 */
-	public static function rest_start() {
-		$outcome = Migration_Start::attempt();
+	public static function rest_start( WP_REST_Request $request ) {
+		$outcome = Migration_Start::attempt( (string) $request->get_param( Migration_Start::KIND_FIELD ) );
 		$notice  = Migration_Start::notice( $outcome['result'], $outcome['code'] );
 
 		return new WP_REST_Response(
@@ -97,6 +109,8 @@ class Migration_Start_Route {
 				'result'  => $outcome['result'],
 				'code'    => $outcome['code'],
 				'message' => null === $notice ? '' : self::plain_text( $notice['message'] ),
+				'type'    => null === $notice ? '' : $notice['type'],
+				'actions' => null === $notice ? array() : $notice['actions'],
 				'status'  => Migration_Status::rest_status()->get_data(),
 			)
 		);

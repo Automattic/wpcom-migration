@@ -1411,8 +1411,12 @@ function wpcom_migration_e2e_start_step( $step ) {
 				'percent'         => null,
 				'poll_after'      => Migration_Status::MIN_TTL,
 			);
-			if ( $expected !== $response->get_data() ) {
-				throw new RuntimeException( "Step '$step': unexpected answer: " . wp_json_encode( $response->get_data() ) );
+			// The old script's fields come first; the screen's follow.
+			$data   = $response->get_data();
+			$leader = array_slice( $data, 0, count( $expected ) );
+			$follow = $data['links']['follow'];
+			if ( $leader !== $expected || 'progress' !== $data['screen'] || true !== $data['poll'] || WPCOM_MIGRATION_E2E_MANAGE_URL !== $follow ) {
+				throw new RuntimeException( "Step '$step': unexpected answer: " . wp_json_encode( $data ) );
 			}
 
 			wpcom_migration_e2e_status( 'fail' );
@@ -2378,8 +2382,9 @@ function wpcom_migration_e2e_second_admin() {
  * counts reset. The handler exits.
  *
  * @param string $method POST, or GET to check it's refused.
+ * @param array  $fields Fields to post besides the action and nonce.
  */
-function wpcom_migration_e2e_post_start( $method = 'POST' ) {
+function wpcom_migration_e2e_post_start( $method = 'POST', array $fields = array() ) {
 	add_filter( 'wpcom_migration_start_enabled', '__return_true' );
 
 	delete_option( 'wpcom_migration_e2e_last_redirect' );
@@ -2406,7 +2411,7 @@ function wpcom_migration_e2e_post_start( $method = 'POST' ) {
 		}
 	);
 
-	wpcom_migration_e2e_post( Migration_Start::START_ACTION, array() );
+	wpcom_migration_e2e_post( Migration_Start::START_ACTION, $fields );
 	$_SERVER['REQUEST_METHOD'] = $method;
 	( new Migration_Start() )->handle_start();
 }
