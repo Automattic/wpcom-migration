@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { browser, MigrationScreen } from '../migration-screen';
 import type { ScreenData } from '../status';
-import { failedScreen, json, KEY_URL, progressScreen, screenData, START_FORM, startAnswer, startedScreen, startScreen } from './fixtures';
+import { failedScreen, json, KEY_URL, progressScreen, readyScreen, screenData, START_FORM, startAnswer, startedScreen, startScreen } from './fixtures';
 
 type Handler = ( url: string, init: RequestInit ) => Response | Promise< Response >;
 
@@ -268,6 +268,53 @@ describe( 'Try again', () => {
 		await press( screen.getByRole( 'button', { name: 'Try again' } ) );
 
 		expect( shown( container ) ).toBe( 'progress' );
+	} );
+} );
+
+describe( 'Start migration on the ready screen', () => {
+	it( 'starts, and shows the started screen', async () => {
+		serve( { start: [ answer( startAnswer() ) ] } );
+		const { container, screen } = draw( readyScreen() );
+
+		await press( screen.getByRole( 'button', { name: 'Start migration' } ) );
+
+		expect( calls[ 0 ] ).toMatchObject( { method: 'POST' } );
+		expect( JSON.parse( calls[ 0 ].body ?? '{}' ) ).toEqual( { kind: 'start' } );
+		expect( shown( container ) ).toBe( 'started' );
+	} );
+
+	it( 'offers the start again after WordPress.com couldn’t queue the copy', async () => {
+		serve( {
+			start: [
+				answer(
+					startAnswer( {
+						result: 'failed',
+						code: 'site_migration_not_queued',
+						message: "WordPress.com has set up your site but couldn't start copying it yet. Wait a moment, then try again.",
+						type: 'warning',
+						status: readyScreen(),
+					} )
+				),
+			],
+		} );
+		const { container, screen } = draw( startScreen() );
+
+		await press( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) );
+
+		expect( container.querySelector( '.components-notice.is-warning' )?.textContent ).toContain( "couldn't start copying it yet" );
+		expect( shown( container ) ).toBe( 'ready' );
+		expect( ( screen.getByRole( 'button', { name: 'Start migration' } ) as HTMLButtonElement ).disabled ).toBe( false );
+	} );
+
+	it( 'posts the start form when the route refuses the browser', async () => {
+		serve( { start: [ answer( { code: 'rest_forbidden' }, 403 ) ] } );
+		const { screen } = draw( readyScreen() );
+
+		await press( screen.getByRole( 'button', { name: 'Start migration' } ) );
+
+		expect( browser.submit ).toHaveBeenCalledTimes( 1 );
+		const form = vi.mocked( browser.submit ).mock.calls[ 0 ][ 0 ];
+		expect( ( form.elements.namedItem( 'kind' ) as HTMLInputElement ).value ).toBe( 'start' );
 	} );
 } );
 

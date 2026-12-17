@@ -380,6 +380,7 @@ class Settings_Page {
 	 * buttons that lead on from it:
 	 *
 	 * - ready: set up and waiting to start, and Continue on WordPress.com.
+	 *   Start migration too, when can_start() allows it here.
 	 * - attention, paused or failed: what stopped it, and Continue on
 	 *   WordPress.com, where the user resolves it. When WordPress.com couldn't
 	 *   connect to this site, Add Migration Key too: the key is the way around
@@ -471,6 +472,9 @@ class Settings_Page {
 		echo '<div class="wpcom-migration-actions">';
 		foreach ( $buttons as $index => $button ) {
 			\Automattic\WPCOM_Migration\Connect_Page::render_wpcom_button( $button[0], $button[1], 0 !== $index );
+		}
+		if ( 'ready' === $screen && $view['can_start'] ) {
+			\Automattic\WPCOM_Migration\Migration_Start::render_start_button( __( 'Start migration', 'wpcom-migration' ), true );
 		}
 		if ( '' !== $view['key']['button'] ) {
 			echo '<a class="wpcom-migration-button wpcom-migration-button--secondary" href="' . esc_url( $view['key']['url'] ) . '">'

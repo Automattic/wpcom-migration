@@ -65,6 +65,7 @@ class Screen_State {
 			// the screen it has.
 			'known'             => true,
 			'poll'              => false,
+			'can_start'         => false,
 			'can_retry'         => false,
 			'start_form'        => null,
 			'key'               => array(
@@ -243,7 +244,14 @@ class Screen_State {
 			$view['links']['continue'] = '' !== $current['manage_url'] ? $current['manage_url'] : esc_url_raw( Connect_Page::continue_url() );
 			$offer_key                 = 'ready' === $screen;
 
-			if ( 'attention' === $screen ) {
+			if ( 'ready' === $screen ) {
+				// Set up but not copying, as when WordPress.com couldn't
+				// queue a start: starting again queues it.
+				$view['can_start'] = Migration_Start::can_start();
+				if ( $view['can_start'] ) {
+					$view['start_form'] = self::start_form( 'start' );
+				}
+			} elseif ( 'attention' === $screen ) {
 				$view['error']             = $current['error'];
 				$view['findings']          = $current['findings'];
 				$view['connection_failed'] = $current['connection_failed'];
@@ -283,6 +291,7 @@ class Screen_State {
 		}
 
 		if ( 'start' === $screen ) {
+			$view['can_start']  = true;
 			$view['start_form'] = self::start_form( 'start' );
 		}
 

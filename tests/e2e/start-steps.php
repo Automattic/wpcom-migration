@@ -1511,6 +1511,33 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_not_started( $step );
 			break;
 
+		case 'start-not-queued':
+			// The preview and the run are set up, but the copy wasn't queued:
+			// trying again queues it.
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_answer(
+				503,
+				array(
+					'code'    => Migration_Start::NOT_QUEUED_CODE,
+					'message' => 'Not queued.',
+					'data'    => array( 'status' => 503 ),
+				)
+			);
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_post_start(); // Redirects and exits.
+			throw new RuntimeException( "Step '$step': the handler should redirect." );
+
+		case 'assert-not-queued':
+			// A warning in the plugin's words, not an error.
+			wpcom_migration_e2e_expect_redirect( 'failed', Migration_Start::NOT_QUEUED_CODE, $step );
+			wpcom_migration_e2e_expect_not_started( $step );
+			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = 'failed';
+			$_GET[ Migration_Start::CODE_QUERY_ARG ]   = Migration_Start::NOT_QUEUED_CODE;
+			$html                                      = wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_contains( $html, '<div class="notice notice-warning inline is-dismissible"><p><strong>WordPress.com has set up your site but couldn&#39;t start copying it yet.</strong> Wait a moment, then try again.</p></div>', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Not queued.', $step );
+			break;
+
 		case 'render-refusals':
 			// Refusals WordPress.com explains get plain words; others keep
 			// their code.
@@ -1519,6 +1546,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 				array( 'failed', 'preview_site_rate_limited', 'Too many preview sites were created recently.' ),
 				array( 'refused', 'preview_site_blocked', '<code>preview_site_blocked</code>' ),
 				array( 'failed', 'preview_site_busy', 'Another preview site is being created for your account.' ),
+				array( 'failed', Migration_Start::NOT_QUEUED_CODE, 'set up your site but couldn&#39;t start copying it yet.' ),
 				array( 'refused', 'e2e_unknown_code', '<code>e2e_unknown_code</code>' ),
 			);
 			foreach ( $cases as $case ) {

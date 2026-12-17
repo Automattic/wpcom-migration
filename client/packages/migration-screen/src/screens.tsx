@@ -38,7 +38,7 @@ export function Screen( props: ScreenProps ) {
 		case 'attention':
 			return <AttentionScreen { ...props } />;
 		default:
-			return <ReportedScreen data={ data } />;
+			return <ReportedScreen { ...props } />;
 	}
 }
 
@@ -154,7 +154,7 @@ function AttentionScreen( { data, busy, onRetry }: ScreenProps ) {
 /**
  * ready, preview, expired, kept and completed.
  */
-function ReportedScreen( { data }: { data: ScreenData } ) {
+function ReportedScreen( { data, busy, onStart }: ScreenProps ) {
 	const buttons: Array< [ string, string ] > = [];
 	let sentences: ReactNode;
 
@@ -231,6 +231,18 @@ function ReportedScreen( { data }: { data: ScreenData } ) {
 				{ buttons.map( ( [ url, label ], index ) => (
 					<WpcomButton key={ index } url={ url } label={ label } secondary={ index > 0 } />
 				) ) }
+				{ /* Set up but not copying: starting again queues it. */ }
+				{ data.screen === 'ready' && data.can_start && (
+					<button
+						type="button"
+						className="wpcom-migration-button wpcom-migration-button--secondary"
+						onClick={ onStart }
+						disabled={ busy !== null }
+						aria-busy={ busy === 'start' }
+					>
+						{ busy === 'start' ? __( 'Starting your migration…', 'wpcom-migration' ) : __( 'Start migration', 'wpcom-migration' ) }
+					</button>
+				) }
 				<KeyButton data={ data } />
 			</div>
 			{ data.key.link && <QuietKeyLink url={ data.key.url } /> }

@@ -3,7 +3,7 @@ import { cleanup, render, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { withValue } from '../parts';
 import { Screen, type ScreenProps } from '../screens';
-import { CONTINUE_URL, failedScreen, KEY_URL, MANAGE_URL, progressScreen, screenData, startedScreen, startScreen } from './fixtures';
+import { CONTINUE_URL, failedScreen, KEY_URL, MANAGE_URL, progressScreen, readyScreen, screenData, startedScreen, startScreen } from './fixtures';
 
 function draw( data: ScreenProps[ 'data' ], props: Partial< ScreenProps > = {} ) {
 	const { container } = render( <Screen data={ data } busy={ null } attempt={ 0 } onStart={ () => {} } onRetry={ () => {} } { ...props } /> );
@@ -65,6 +65,28 @@ describe( 'Screen', () => {
 		expect( container.textContent ).toContain( 'Your site is ready to migrate.' );
 		expect( link( container, 'Continue on WordPress.com' ) ).toBe( MANAGE_URL );
 		expect( link( container, 'Add Migration Key' ) ).toBe( KEY_URL );
+		expect( container.querySelector( 'button' ) ).toBeNull();
+	} );
+
+	it( 'ready, with a start offered: Start migration beside Continue and the key', () => {
+		let started = 0;
+		const { container, screen } = draw( readyScreen(), { onStart: () => started++ } );
+		const button = screen.getByRole( 'button', { name: 'Start migration' } ) as HTMLButtonElement;
+		expect( button.className ).toBe( 'wpcom-migration-button wpcom-migration-button--secondary' );
+		expect( link( container, 'Continue on WordPress.com' ) ).toBe( MANAGE_URL );
+		expect( link( container, 'Add Migration Key' ) ).toBe( KEY_URL );
+		button.click();
+		expect( started ).toBe( 1 );
+	} );
+
+	it( 'ready, starting: disabled', () => {
+		const { screen } = draw( readyScreen(), { busy: 'start' } );
+		expect( ( screen.getByRole( 'button', { name: 'Starting your migration…' } ) as HTMLButtonElement ).disabled ).toBe( true );
+	} );
+
+	it( 'only ready offers the start', () => {
+		const { screen } = draw( screenData( { screen: 'completed', state: 'completed', can_start: true } ) );
+		expect( screen.queryByRole( 'button' ) ).toBeNull();
 	} );
 
 	it( 'attention: the error, findings, Continue and Try again', () => {
