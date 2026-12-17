@@ -1,7 +1,7 @@
 === Migrate to WordPress.com ===
 Contributors: automattic
 Tags: migrate, migration, transfer, move, copy
-Requires at least: 4.0
+Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
 Stable tag: 6.79

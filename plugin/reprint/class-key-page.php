@@ -270,7 +270,16 @@ class Key_Page {
 			return;
 		}
 
-		if ( '' === $key ) {
+		if ( '' === $key && Exporter::public_key_expired() ) {
+			$days = (int) ( Exporter::UNUSED_TTL / DAY_IN_SECONDS );
+			Settings_Page::render_sentence(
+				sprintf(
+					/* translators: %d: how many days the key went unused. */
+					_n( 'The migration key was removed after %d day without use. To migrate again, copy a new one from WordPress.com.', 'The migration key was removed after %d days without use. To migrate again, copy a new one from WordPress.com.', $days, 'wpcom-migration' ),
+					$days
+				)
+			);
+		} elseif ( '' === $key ) {
 			Settings_Page::render_sentence(
 				/* translators: %s: a link reading "WordPress.com". */
 				__( 'Having trouble? Copy the migration key from %s and paste it here.', 'wpcom-migration' ),

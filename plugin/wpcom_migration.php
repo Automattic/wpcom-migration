@@ -6,6 +6,7 @@ Description: The easiest way to migrate your site to WordPress.com.
 Author: WordPress.com
 Author URI: https://www.wordpress.com
 Version: 6.79
+Requires at least: 6.6
 Requires PHP: 7.4
 Network: True
 License: GPLv2 or later
