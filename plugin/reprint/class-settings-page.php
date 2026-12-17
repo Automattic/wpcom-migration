@@ -225,7 +225,9 @@ class Settings_Page {
 			// Where wp-admin puts notices: above the page, not inside the column.
 			echo '<div class="wpcom-migration-notices">';
 			$this->connection_section->render_result_notice();
-			\Automattic\WPCOM_Migration\Migration_Start::render_result_notice();
+			if ( \Automattic\WPCOM_Migration\Migration_Start::is_enabled() ) {
+				\Automattic\WPCOM_Migration\Migration_Start::render_result_notice();
+			}
 			echo '</div>';
 		}
 		?>
@@ -441,9 +443,8 @@ class Settings_Page {
 			}
 			$buttons[] = array( $continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) );
 		} elseif ( 'expired' === $screen ) {
-			// Starting a new migration from here would suit this case better,
-			// but can_start() refuses while a completed one is reported. Left
-			// for later, with starting over in general.
+			// No start here: can_start() refuses while a completed migration
+			// is reported.
 			self::render_sentence( __( 'Your free preview site on WordPress.com has expired.', 'wpcom-migration' ) );
 			self::render_sentence( __( 'Head over to WordPress.com to see your options.', 'wpcom-migration' ) );
 			$buttons[] = array( $continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) );

@@ -74,7 +74,8 @@ class REST_Controller extends WP_REST_Controller {
 						),
 						// Optional: older WordPress.com sends only the key. Junk
 						// is stored as 0, since a failed install stops the
-						// migration.
+						// migration. A stored 0 lets a removal with this key
+						// match whatever site it names.
 						'blog_id'    => array(
 							'description'       => __( 'The WordPress.com site the key is for.', 'wpcom-migration' ),
 							'type'              => 'integer',

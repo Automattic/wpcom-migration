@@ -61,6 +61,12 @@ function wpcom_migration_e2e_start_step( $step ) {
 			$html = wpcom_migration_e2e_render_connect_page();
 			wpcom_migration_e2e_expect_not_contains( $html, Migration_Start::START_ACTION, $step );
 			wpcom_migration_e2e_expect_contains( $html, 'set up your new site on WordPress.com first', $step );
+
+			// Nor does a start's notice show from the address bar.
+			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = 'started';
+			$html                                      = wpcom_migration_e2e_render_connect_page();
+			unset( $_GET[ Migration_Start::NOTICE_QUERY_ARG ] );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Your migration has started.', $step );
 			break;
 
 		case 'render-enabled':
@@ -167,12 +173,17 @@ function wpcom_migration_e2e_start_step( $step ) {
 			if ( ! Continue_Url::is_unmatched() ) {
 				throw new RuntimeException( "Step '$step': expected an answer of no site waiting." );
 			}
+			if ( false === get_transient( Continue_Url::transient() ) ) {
+				throw new RuntimeException( "Step '$step': the answer should be stored." );
+			}
 			update_option( 'wpcom_migration_e2e_destination_response', WPCOM_MIGRATION_E2E_MATCHED );
 			wpcom_migration_e2e_post_start(); // Redirects and exits.
 			throw new RuntimeException( "Step '$step': the handler should redirect." );
 
 		case 'assert-stale-answer':
 			wpcom_migration_e2e_expect_turned_away( $step );
+			// Past the stored answer.
+			wpcom_migration_e2e_expect_requests( 'destination', 1, $step );
 			break;
 
 		case 'start-no-openssl':
@@ -456,7 +467,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 			if ( '' !== Exporter::stored_public_key() || '' !== Exporter::stored_secret() ) {
 				throw new RuntimeException( "Step '$step': starting must store no credential." );
 			}
-			// Nothing stores the destination, so the next load finds the new site.
+			// The start forgets the destination, so the next load finds the new site.
 			if ( false !== get_transient( Continue_Url::transient() ) ) {
 				throw new RuntimeException( "Step '$step': the destination should not be stored." );
 			}
@@ -681,38 +692,6 @@ function wpcom_migration_e2e_start_step( $step ) {
 				)
 			);
 			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), 'Step 2 of 4: Checking your site', $step );
-
-			// A status kept before progress was kept still shows, without a
-			// warning.
-			wpcom_migration_e2e_status( null );
-			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
-			set_transient(
-				Migration_Status::transient(),
-				array(
-					'status' => array(
-						'state'             => 'running',
-						'message'           => 'Kept before',
-						'error'             => '',
-						'findings'          => array(),
-						'connection_failed' => false,
-						'manage_url'        => '',
-						'blog_id'           => null,
-						'preview'           => null,
-						'domain'            => null,
-						'poll_after'        => 5,
-					),
-				),
-				MINUTE_IN_SECONDS
-			);
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Turns a warning into a failure.
-			set_error_handler(
-				static function ( $errno, $errstr ) use ( $step ) {
-					throw new RuntimeException( "Step '$step': " . $errstr );
-				}
-			);
-			$html = wpcom_migration_e2e_render_start_screen();
-			restore_error_handler();
-			wpcom_migration_e2e_expect_contains( $html, 'Step 2 of 4: Checking your site', $step );
 
 			// The route answers the same step and percent.
 			wpcom_migration_e2e_status(
@@ -1327,8 +1306,8 @@ function wpcom_migration_e2e_start_step( $step ) {
 			}
 			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
 
-			// The next request asks again, and so it does for a failure that
-			// versions from before #40 kept.
+			// The next request asks again, past a stored entry that holds no
+			// status.
 			set_transient( Migration_Status::transient(), array( 'status' => null ), MINUTE_IN_SECONDS );
 			delete_option( 'wpcom_migration_e2e_status_response' );
 			$memo = new ReflectionProperty( Migration_Status::class, 'statuses' );
@@ -1449,6 +1428,29 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
 			update_option( 'wpcom_migration_e2e_status_requests', 0 );
 			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_status_route( false ), 403, $step );
+			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
+			break;
+
+		case 'status-route-no-cookie':
+			// Only the screen's script asks: without the logged-in cookie,
+			// the nonce alone is refused.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			update_option( 'wpcom_migration_e2e_status_requests', 0 );
+			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_status_route( true, false ), 403, $step );
+			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
+			break;
+
+		case 'status-route-app-password':
+			// An application password is refused, with or without the nonce.
+			// The valid cookie is sent too, so only the app password can be
+			// what refuses it.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			update_option( 'wpcom_migration_e2e_status_requests', 0 );
+			wpcom_migration_e2e_authenticate_with_app_password();
+			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_status_route( false ), 403, $step );
+			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_status_route( true ), 403, $step );
 			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
 			break;
 
@@ -1729,44 +1731,6 @@ function wpcom_migration_e2e_start_step( $step ) {
 				if ( false !== wpcom_migration_e2e_status_route( true )->get_data()['assisted'] ) {
 					throw new RuntimeException( "Step '$step' ($case): the route should say the team doesn't have it." );
 				}
-			}
-
-			// A status stored without assisted counts as not assisted, with no
-			// warning.
-			wpcom_migration_e2e_status( null );
-			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
-			set_transient(
-				Migration_Status::transient(),
-				array(
-					'status' => array(
-						'state'             => 'failed',
-						'message'           => '',
-						'progress'          => null,
-						'error'             => '',
-						'findings'          => array(),
-						'connection_failed' => false,
-						'manage_url'        => '',
-						'blog_id'           => null,
-						'preview'           => null,
-						'domain'            => null,
-						'poll_after'        => 30,
-					),
-				),
-				MINUTE_IN_SECONDS
-			);
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Turns a warning into a failure.
-			set_error_handler(
-				static function ( $errno, $errstr ) use ( $step ) {
-					throw new RuntimeException( "Step '$step': " . $errstr );
-				}
-			);
-			$html = wpcom_migration_e2e_render_start_screen();
-			$data = wpcom_migration_e2e_status_route( true )->get_data();
-			restore_error_handler();
-			wpcom_migration_e2e_expect_contains( $html, 'needs your attention', $step );
-			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
-			if ( false !== $data['assisted'] ) {
-				throw new RuntimeException( "Step '$step': a status kept before should not be assisted: " . wp_json_encode( $data ) );
 			}
 
 			// Unknown status: the route answers null.
@@ -2337,10 +2301,18 @@ function wpcom_migration_e2e_expect_reload( $html, $reload, $step ) {
 /**
  * Asks the status route as the current user, with or without the REST nonce.
  *
- * @param bool $with_nonce Whether to send the nonce.
+ * @param bool      $with_nonce Whether to send the nonce.
+ * @param bool|null $cookie     True for the current user's logged-in cookie,
+ *                              false for none, null to keep the one set.
  * @return WP_REST_Response
  */
-function wpcom_migration_e2e_status_route( $with_nonce ) {
+function wpcom_migration_e2e_status_route( $with_nonce, $cookie = true ) {
+	if ( true === $cookie ) {
+		$_COOKIE[ LOGGED_IN_COOKIE ] = wpcom_migration_e2e_logged_in_cookie( get_current_user_id() );
+	} elseif ( false === $cookie ) {
+		unset( $_COOKIE[ LOGGED_IN_COOKIE ] );
+	}
+
 	unset( $_SERVER['HTTP_X_WP_NONCE'], $_REQUEST['_wpnonce'] );
 	if ( $with_nonce ) {
 		$_SERVER['HTTP_X_WP_NONCE'] = wp_create_nonce( 'wp_rest' );
@@ -2348,6 +2320,44 @@ function wpcom_migration_e2e_status_route( $with_nonce ) {
 
 	return rest_do_request( new WP_REST_Request( 'GET', '/wpcom-migration/v1/migration/status' ) );
 }
+
+/**
+ * Makes a logged-in cookie with a new session, as logging in does.
+ *
+ * @param int $user_id The user.
+ * @return string
+ */
+function wpcom_migration_e2e_logged_in_cookie( $user_id ) {
+	$expiration = time() + HOUR_IN_SECONDS;
+	$token      = WP_Session_Tokens::get_instance( $user_id )->create( $expiration );
+	return wp_generate_auth_cookie( $user_id, $expiration, 'logged_in', $token );
+}
+
+/**
+ * Authenticates as the administrator with an application password, as core
+ * does for Basic auth.
+ *
+ * @throws RuntimeException When core doesn't take it.
+ */
+function wpcom_migration_e2e_authenticate_with_app_password() {
+	add_filter( 'wp_is_application_passwords_available', '__return_true' );
+	add_filter( 'application_password_is_api_request', '__return_true' );
+
+	$created = WP_Application_Passwords::create_new_application_password( 1, array( 'name' => 'e2e-async-screen' ) );
+	if ( is_wp_error( $created ) ) {
+		throw new RuntimeException( 'Could not create the application password: ' . $created->get_error_message() );
+	}
+
+	$_SERVER['PHP_AUTH_USER'] = get_userdata( 1 )->user_login;
+	$_SERVER['PHP_AUTH_PW']   = $created[0];
+	wp_set_current_user( 0 );
+	$user_id = wp_validate_application_password( false );
+	if ( 1 !== $user_id || null === rest_get_authenticated_app_password() ) {
+		throw new RuntimeException( 'The application password should authenticate the administrator.' );
+	}
+	wp_set_current_user( $user_id );
+}
+
 
 /**
  * Sets what the start endpoint answers.

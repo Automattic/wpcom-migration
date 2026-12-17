@@ -11,7 +11,8 @@ use Automattic\WPCOM_Migration\Reprint\Access;
 
 /**
  * Registers and enqueues the screen's script, with the status route's answer
- * preloaded, behind the wpcom_migration_async_screen filter.
+ * preloaded, while the start is on. The wpcom_migration_async_screen filter,
+ * on by default, can turn it off.
  *
  * The server still renders the screen inside the script's container, so
  * anyone whose browser can't run the script keeps a working screen.
@@ -82,8 +83,8 @@ class Migration_Screen {
 	/**
 	 * Whether the script draws the screen: the start is on, the filter hasn't
 	 * turned it off, WordPress can load the script, and the user may migrate
-	 * and is connected. Unconnected users keep the server's screen for now,
-	 * since the script has no connect screens yet.
+	 * and is connected. Unconnected users get the server's screen, which has
+	 * the connect screens.
 	 *
 	 * @return bool
 	 */
