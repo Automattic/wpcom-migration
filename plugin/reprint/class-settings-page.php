@@ -264,7 +264,7 @@ class Settings_Page {
 		if ( $in_browser ) {
 			\Automattic\WPCOM_Migration\Migration_Screen::open_container();
 		}
-		$this->render_screen( $view, ! $in_browser );
+		$this->render_screen( $view );
 		if ( $in_browser ) {
 			\Automattic\WPCOM_Migration\Migration_Screen::close_container();
 		}
@@ -286,21 +286,19 @@ class Settings_Page {
 	 * (set_up, continue); anyone else is asked to connect, with the key as
 	 * the fallback (connect), or sent on with the key they added (key_added).
 	 *
-	 * @param array $view   The view.
-	 * @param bool  $script Whether to enqueue migration-status.js, which asks
-	 *                      again and reloads; not when the browser draws it.
+	 * @param array $view The view.
 	 */
-	private function render_screen( array $view, $script ) {
+	private function render_screen( array $view ) {
 		switch ( $view['screen'] ) {
 			case 'source_mismatch':
 				$this->render_source_mismatch();
 				return;
 			case 'assisted':
-				$this->render_assisted( $view, $script );
+				$this->render_assisted( $view );
 				return;
 			case 'started':
 			case 'progress':
-				$this->render_progress( $view, $script );
+				$this->render_progress( $view );
 				return;
 			case 'ready':
 			case 'attention':
@@ -308,7 +306,7 @@ class Settings_Page {
 			case 'preview':
 			case 'kept':
 			case 'completed':
-				$this->render_status( $view, $script );
+				$this->render_status( $view );
 				return;
 		}
 
@@ -392,22 +390,17 @@ class Settings_Page {
 	 * - kept, with the old domain to connect: Connect it.
 	 * - completed: Continue on WordPress.com.
 	 *
-	 * While the state can change on its own, the script asks again and
-	 * reloads the screen when it does. A stored key keeps its button; none is
-	 * offered unless WordPress.com couldn't connect, since the migration
-	 * otherwise doesn't need one from here.
+	 * While the state can change on its own, the screen says to reload to
+	 * see it. A stored key keeps its button; none is offered unless
+	 * WordPress.com couldn't connect, since the migration otherwise doesn't
+	 * need one from here.
 	 *
-	 * @param array $view   The view.
-	 * @param bool  $script Whether to enqueue migration-status.js.
+	 * @param array $view The view.
 	 */
-	private function render_status( array $view, $script ) {
+	private function render_status( array $view ) {
 		$screen   = $view['screen'];
 		$continue = $view['links']['continue'];
 		$buttons  = array();
-
-		if ( $script && $view['poll'] ) {
-			\Automattic\WPCOM_Migration\Migration_Status::enqueue_script( $view['state'] );
-		}
 
 		$start_here = 'ready' === $screen && $view['can_start'];
 
@@ -478,6 +471,10 @@ class Settings_Page {
 			$buttons[] = array( $continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) );
 		}
 
+		if ( $view['poll'] ) {
+			self::render_reload_hint();
+		}
+
 		echo '<div class="wpcom-migration-actions">';
 		if ( $start_here ) {
 			\Automattic\WPCOM_Migration\Migration_Start::render_start_button( __( 'Start migration', 'wpcom-migration' ) );
@@ -510,29 +507,14 @@ class Settings_Page {
 	 * to the middle of the current step and pulses there, and screen readers
 	 * get the step, not a number.
 	 *
-	 * The script asks again while it shows, updates the message, steps and
-	 * bar in place, and reloads the screen when the state changes, or, for a
-	 * start from here, once the start is over.
-	 *
-	 * @param array $view   The view.
-	 * @param bool  $script Whether to enqueue migration-status.js.
+	 * @param array $view The view.
 	 */
-	private function render_progress( array $view, $script ) {
+	private function render_progress( array $view ) {
 		$steps   = $view['steps'];
 		$step    = $view['step'];
 		$percent = $view['percent'];
 		$message = $view['message'];
-		$formats = \Automattic\WPCOM_Migration\Migration_Status::progress_formats();
-
-		if ( $script ) {
-			// The started screen stands for no state, a call-off of another
-			// migration, or this one set up and waiting.
-			if ( 'started' === $view['screen'] ) {
-				\Automattic\WPCOM_Migration\Migration_Status::enqueue_script( null === $view['state'] ? 'none' : $view['state'], true );
-			} else {
-				\Automattic\WPCOM_Migration\Migration_Status::enqueue_script( $view['state'] );
-			}
-		}
+		$formats = self::progress_formats();
 
 		self::render_sentence( __( 'Your migration is under way. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
 
@@ -548,7 +530,6 @@ class Settings_Page {
 			. '<div class="wpcom-migration-progress-bar__fill" style="width: ' . esc_attr( (string) $fill ) . '%"></div>'
 			. '</div>';
 
-		// The script redraws the steps in the same markup as they change.
 		echo '<ol class="wpcom-migration-steps">';
 		foreach ( $steps as $index => $label ) {
 			$number = $index + 1;
@@ -573,6 +554,7 @@ class Settings_Page {
 				? __( 'Keep this plugin active until the migration is done. We\'ll email you when your site is ready to preview.', 'wpcom-migration' )
 				: __( 'Keep this plugin active until the migration is done. We\'ll email you when it\'s finished.', 'wpcom-migration' )
 		);
+		self::render_reload_hint();
 
 		self::render_external_link( $view['links']['follow'], __( 'Follow on WordPress.com', 'wpcom-migration' ) );
 
@@ -583,23 +565,45 @@ class Settings_Page {
 
 	/**
 	 * Renders a migration WordPress.com's team is still working on. Offers
-	 * no start, key or retry, only a link to the site when there is one. The
-	 * script reloads once the state changes or the team is done.
+	 * no start, key or retry, only a link to the site when there is one.
 	 *
-	 * @param array $view   The view.
-	 * @param bool  $script Whether to enqueue migration-status.js.
+	 * @param array $view The view.
 	 */
-	private function render_assisted( array $view, $script ) {
-		if ( $script ) {
-			\Automattic\WPCOM_Migration\Migration_Status::enqueue_script( $view['state'], null, true );
-		}
-
+	private function render_assisted( array $view ) {
 		self::render_sentence( __( 'WordPress.com\'s migration team is taking care of moving your site. There\'s nothing you need to do here; they\'ll email you with any news.', 'wpcom-migration' ) );
 		self::render_sentence( __( 'Keep this plugin active until the migration is done.', 'wpcom-migration' ) );
+		self::render_reload_hint();
 
 		if ( '' !== $view['links']['site'] ) {
 			self::render_external_link( $view['links']['site'], __( 'Open your site on WordPress.com', 'wpcom-migration' ) );
 		}
+	}
+
+	/**
+	 * How the progress bar's text reads: step, with the step's number, the
+	 * count and its label; percent, with the percent and that text.
+	 *
+	 * @return array{step: string, percent: string}
+	 */
+	private static function progress_formats() {
+		return array(
+			/* translators: 1: the current step's number, 2: how many steps there are, 3: the current step, such as "Copying your site". */
+			'step'    => self::checked_format( __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), 'Step %1$d of %2$d: %3$s', 3, 'ds' ),
+			/* translators: 1: how far along the migration is, as a percent, 2: the current step, such as "Step 2 of 4: Checking your site". */
+			'percent' => self::checked_format( __( '%1$d%% · %2$s', 'wpcom-migration' ), '%1$d%% · %2$s', 2, 'ds' ),
+		);
+	}
+
+	/**
+	 * Renders the line that says to reload for news, on the screens whose
+	 * state can change on their own. In the browser script's container it
+	 * is hidden while the script loads, and shown again if the script
+	 * leaves the server's screen in place.
+	 */
+	private static function render_reload_hint() {
+		echo '<p class="wpcom-migration-guidance wpcom-migration-reload-hint">'
+			. esc_html__( 'Reload this page to see the latest on your migration.', 'wpcom-migration' )
+			. '</p>';
 	}
 
 	/**
@@ -647,23 +651,19 @@ class Settings_Page {
 	 * original. A bad placeholder makes sprintf() throw on PHP 8.
 	 *
 	 * Placeholders fit when each is %%, %N$s with N up to $count, or %s (at
-	 * most $count of these), where s is any of $conversions. With
-	 * $numbered_only, only %% and %N$s or %N$d fit, since the screen's script
-	 * fills only numbered ones.
+	 * most $count of these), where s is any of $conversions.
 	 *
-	 * @param string $translated    The translated format.
-	 * @param string $original      The msgid of $translated.
-	 * @param int    $count         How many values it gets, up to 9.
-	 * @param bool   $numbered_only Whether only numbered placeholders fit.
-	 * @param string $conversions   Allowed conversions unless $numbered_only;
-	 *                              'ds' for an int.
+	 * @param string $translated  The translated format.
+	 * @param string $original    The msgid of $translated.
+	 * @param int    $count       How many values it gets, up to 9.
+	 * @param string $conversions Allowed conversions; 'ds' for an int.
 	 * @return string
 	 */
-	public static function checked_format( $translated, $original, $count, $numbered_only = false, $conversions = 's' ) {
+	public static function checked_format( $translated, $original, $count, $conversions = 's' ) {
 		$unnumbered = 0;
 		$fits       = true;
 		$rest       = preg_replace_callback(
-			$numbered_only ? '/%%|%([1-9])\$[ds]/' : '/%%|%(?:([1-9])\$)?[' . preg_quote( $conversions, '/' ) . ']/',
+			'/%%|%(?:([1-9])\$)?[' . preg_quote( $conversions, '/' ) . ']/',
 			static function ( $placeholder ) use ( $count, &$unnumbered, &$fits ) {
 				if ( '%%' === $placeholder[0] ) {
 					return '';

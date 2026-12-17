@@ -16,21 +16,24 @@ export const CONTAINER_ID = 'wpcom-migration-screen';
 
 /**
  * Replaces the container's contents with the screen once the status loads,
- * when it is one this script draws.
+ * when it is one this script draws. Otherwise marks the container as
+ * keeping the server's screen, which shows that screen's line to reload.
  *
  * @param container The element to draw into.
  * @return Whether the screen was drawn.
  */
 export function mount( container: HTMLElement ): Promise< boolean > {
-	return fetchStatus().then(
-		( data ) => {
-			if ( ! data || ! isDrawn( data.screen ) ) {
-				return false;
-			}
-			createRoot( container ).render( <MigrationScreen initial={ data as ScreenData & { screen: DrawnScreen } } /> );
-			container.dataset.mounted = 'true';
-			return true;
-		},
-		() => false
-	);
+	const keepServerScreen = () => {
+		container.dataset.fallback = 'true';
+		return false;
+	};
+
+	return fetchStatus().then( ( data ) => {
+		if ( ! data || ! isDrawn( data.screen ) ) {
+			return keepServerScreen();
+		}
+		createRoot( container ).render( <MigrationScreen initial={ data as ScreenData & { screen: DrawnScreen } } /> );
+		container.dataset.mounted = 'true';
+		return true;
+	}, keepServerScreen );
 }

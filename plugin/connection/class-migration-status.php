@@ -10,7 +10,6 @@ namespace Automattic\WPCOM_Migration;
 use Automattic\Jetpack\Connection\Client;
 use Automattic\WPCOM_Migration\Reprint\REST_Controller;
 use Automattic\WPCOM_Migration\Reprint\Screen_State;
-use Automattic\WPCOM_Migration\Reprint\Settings_Page;
 use WP_REST_Response;
 use WP_REST_Server;
 
@@ -165,13 +164,6 @@ class Migration_Status {
 	const MAX_MESSAGE_LENGTH = 300;
 
 	/**
-	 * Script handle for migration-status.js.
-	 *
-	 * @var string
-	 */
-	const SCRIPT_HANDLE = 'wpcom-migration-status';
-
-	/**
 	 * The statuses looked up in this request, by site and user: an array, or
 	 * null when unknown.
 	 *
@@ -216,7 +208,7 @@ class Migration_Status {
 	}
 
 	/**
-	 * Answers the scripts with Screen_State::current(): the screen and what
+	 * Answers the script with Screen_State::current(): the screen and what
 	 * it shows, with the state (null when unknown), whether a start is under
 	 * way, whether the team has it, whether the old-address notice shows, the
 	 * progress (see shown()) and when to ask again.
@@ -381,22 +373,6 @@ class Migration_Status {
 	}
 
 	/**
-	 * How the progress bar's text reads, for the screen and the script alike:
-	 * step, with the step's number, the count and its label; percent, with
-	 * the percent and that text.
-	 *
-	 * @return array{step: string, percent: string}
-	 */
-	public static function progress_formats() {
-		return array(
-			/* translators: 1: the current step's number, 2: how many steps there are, 3: the current step, such as "Copying your site". */
-			'step'    => Settings_Page::checked_format( __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), 'Step %1$d of %2$d: %3$s', 3, true ),
-			/* translators: 1: how far along the migration is, as a percent, 2: the current step, such as "Step 2 of 4: Checking your site". */
-			'percent' => Settings_Page::checked_format( __( '%1$d%% · %2$s', 'wpcom-migration' ), '%1$d%% · %2$s', 2, true ),
-		);
-	}
-
-	/**
 	 * Seconds the script waits before asking again.
 	 *
 	 * @param array|null $status A status, or null when unknown.
@@ -456,47 +432,6 @@ class Migration_Status {
 	 */
 	public static function transient() {
 		return self::TRANSIENT_PREFIX . get_current_user_id();
-	}
-
-	/**
-	 * Enqueues the script that asks again while the migration moves, and
-	 * reloads the screen when its state changes, or, on the screen that says a
-	 * start is under way, when it no longer is. The screen calls it while it
-	 * renders; the script goes in the footer.
-	 *
-	 * @param string    $state    The state the screen shows: one of STATES.
-	 * @param bool|null $started  Whether the screen says a start is under way,
-	 *                            or null when the screen doesn't depend on it.
-	 * @param bool      $assisted Whether the screen says the team has it; the
-	 *                            script reloads when that changes.
-	 */
-	public static function enqueue_script( $state, $started = null, $assisted = false ) {
-		$plugin_file = dirname( __DIR__ ) . '/wpcom_migration.php';
-		$plugin_data = get_file_data( $plugin_file, array( 'Version' => 'Version' ) );
-		$version     = '' !== $plugin_data['Version'] ? $plugin_data['Version'] : false;
-
-		wp_enqueue_script(
-			self::SCRIPT_HANDLE,
-			plugins_url( 'connection/migration-status.js', $plugin_file ),
-			array(),
-			$version,
-			true
-		);
-		wp_add_inline_script(
-			self::SCRIPT_HANDLE,
-			'var wpcomMigrationStatus = ' . wp_json_encode(
-				array(
-					'url'       => rest_url( 'wpcom-migration/v1/migration/status' ),
-					'nonce'     => wp_create_nonce( 'wp_rest' ),
-					'state'     => $state,
-					'started'   => $started,
-					'formats'   => self::progress_formats(),
-					'pollAfter' => self::poll_after( self::current() ),
-					'assisted'  => $assisted,
-				)
-			) . ';',
-			'before'
-		);
 	}
 
 	/**
