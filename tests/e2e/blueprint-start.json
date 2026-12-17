@@ -379,6 +379,14 @@
 		},
 		{
 			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-not-queued' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-not-queued' );"
+		},
+		{
+			"step": "runPHP",
 			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-assisted' );"
 		},
 		{

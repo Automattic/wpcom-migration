@@ -64,6 +64,8 @@ export interface ScreenData {
 	known: boolean;
 	/** Whether the screen asks again while it shows. */
 	poll: boolean;
+	/** Whether the screen offers a start: the start screen, or ready with a live preview. */
+	can_start: boolean;
 	can_retry: boolean;
 	/** The Migrate form's fields, for when the start route refuses the browser. */
 	start_form: { url: string; action: string; nonce: string; kind: 'start' | 'retry' } | null;

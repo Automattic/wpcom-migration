@@ -380,6 +380,8 @@ class Settings_Page {
 	 * buttons that lead on from it:
 	 *
 	 * - ready: set up and waiting to start, and Continue on WordPress.com.
+	 *   When can_start() allows a start here, Start migration leads, with
+	 *   Continue second and a quiet link to the key.
 	 * - attention, paused or failed: what stopped it, and Continue on
 	 *   WordPress.com, where the user resolves it. When WordPress.com couldn't
 	 *   connect to this site, Add Migration Key too: the key is the way around
@@ -407,7 +409,15 @@ class Settings_Page {
 			\Automattic\WPCOM_Migration\Migration_Status::enqueue_script( $view['state'] );
 		}
 
-		if ( 'ready' === $screen ) {
+		$start_here = 'ready' === $screen && $view['can_start'];
+
+		if ( $start_here ) {
+			// Set up into a live preview but not copying, as when WordPress.com
+			// couldn't queue a start: starting again here queues it.
+			self::render_sentence( __( 'Your site is set up on WordPress.com but hasn\'t started copying yet. Start the migration here, or manage it on WordPress.com.', 'wpcom-migration' ) );
+			self::render_sentence( __( 'Keep this plugin active until the migration is done. We\'ll email you when it\'s finished.', 'wpcom-migration' ) );
+			$buttons[] = array( $continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) );
+		} elseif ( 'ready' === $screen ) {
 			// Set up, and waiting to start: on WordPress.com for a site set up
 			// there, or in a moment for one started here.
 			self::render_sentence( __( 'Your site is ready to migrate. Head over to WordPress.com to start and manage the migration. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
@@ -469,8 +479,11 @@ class Settings_Page {
 		}
 
 		echo '<div class="wpcom-migration-actions">';
+		if ( $start_here ) {
+			\Automattic\WPCOM_Migration\Migration_Start::render_start_button( __( 'Start migration', 'wpcom-migration' ) );
+		}
 		foreach ( $buttons as $index => $button ) {
-			\Automattic\WPCOM_Migration\Connect_Page::render_wpcom_button( $button[0], $button[1], 0 !== $index );
+			\Automattic\WPCOM_Migration\Connect_Page::render_wpcom_button( $button[0], $button[1], $start_here || 0 !== $index );
 		}
 		if ( '' !== $view['key']['button'] ) {
 			echo '<a class="wpcom-migration-button wpcom-migration-button--secondary" href="' . esc_url( $view['key']['url'] ) . '">'

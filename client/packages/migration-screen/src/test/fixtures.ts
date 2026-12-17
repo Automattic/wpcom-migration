@@ -21,6 +21,7 @@ export function screenData( overrides: Partial< ScreenData > = {} ): ScreenData 
 		screen: 'start',
 		known: true,
 		poll: false,
+		can_start: false,
 		can_retry: false,
 		start_form: null,
 		key: { url: KEY_URL, button: '', link: false, stored: false },
@@ -39,7 +40,7 @@ export const START_FORM = { url: 'http://example.test/wp-admin/admin-post.php', 
 export const RETRY_FORM = { ...START_FORM, kind: 'retry' as const };
 
 export function startScreen( overrides: Partial< ScreenData > = {} ) {
-	return screenData( { screen: 'start', key: { url: KEY_URL, button: 'add', link: false, stored: false }, start_form: START_FORM, ...overrides } );
+	return screenData( { screen: 'start', key: { url: KEY_URL, button: 'add', link: false, stored: false }, can_start: true, start_form: START_FORM, ...overrides } );
 }
 
 export function progressScreen( overrides: Partial< ScreenData > = {} ) {
@@ -74,6 +75,23 @@ export function failedScreen( overrides: Partial< ScreenData > = {} ) {
 		can_retry: true,
 		start_form: RETRY_FORM,
 		error: 'The copy stopped.',
+		key: { url: KEY_URL, button: '', link: true, stored: false },
+		links: { continue: MANAGE_URL, follow: '', preview: '', connect: '', site: '' },
+		...overrides,
+	} );
+}
+
+/**
+ * Set up and waiting, as after WordPress.com couldn't queue a start: the
+ * start is offered again.
+ */
+export function readyScreen( overrides: Partial< ScreenData > = {} ) {
+	return screenData( {
+		screen: 'ready',
+		state: 'ready',
+		poll: true,
+		can_start: true,
+		start_form: START_FORM,
 		key: { url: KEY_URL, button: '', link: true, stored: false },
 		links: { continue: MANAGE_URL, follow: '', preview: '', connect: '', site: '' },
 		...overrides,
