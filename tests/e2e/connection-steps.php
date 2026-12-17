@@ -574,11 +574,6 @@ function wpcom_migration_e2e_connection_step( $step ) {
 			if ( 10 !== $last['timeout'] || 0 !== $last['redirection'] ) {
 				throw new RuntimeException( "Step '$step': expected a 10s timeout and no redirects: " . wp_json_encode( $last ) );
 			}
-			// Certificates are checked, whatever the connection's fallback.
-			if ( true !== $last['sslverify'] ) {
-				throw new RuntimeException( "Step '$step': the request should verify certificates: " . wp_json_encode( $last ) );
-			}
-
 			// The connected user asks.
 			wpcom_migration_e2e_expect_contains( $last['url'], '&token=e2euserkey%3A1%3A1&', $step );
 			// Kept for a minute, whatever the answer's ttl.
@@ -598,16 +593,19 @@ function wpcom_migration_e2e_connection_step( $step ) {
 			wpcom_migration_e2e_expect_destination_requests( $before + 1, $step );
 			break;
 
-		case 'continue-url-certificate-checks':
-			// Where the connection skips certificate checks, this request
-			// still checks them.
+		case 'continue-url-skipped-certificate-checks':
+			// Where the connection skips certificate checks, the request
+			// follows it, and a WordPress.com URL still leads the button.
 			Continue_Url::forget();
 			Jetpack_Options::update_option( 'fallback_no_verify_ssl_certs', 1 );
-			Continue_Url::destination();
+			$url = Connect_Page::continue_url();
 			Jetpack_Options::update_option( 'fallback_no_verify_ssl_certs', 0 );
+			if ( 'https://my.wordpress.com/sites/example.wordpress.com' !== $url ) {
+				throw new RuntimeException( "Step '$step': a WordPress.com URL should be used, got: " . $url );
+			}
 			$last = get_option( 'wpcom_migration_e2e_destination_last' );
-			if ( true !== $last['sslverify'] ) {
-				throw new RuntimeException( "Step '$step': the request should verify certificates: " . wp_json_encode( $last ) );
+			if ( false !== $last['sslverify'] ) {
+				throw new RuntimeException( "Step '$step': the request should follow the connection's setting: " . wp_json_encode( $last ) );
 			}
 			Continue_Url::forget();
 			break;

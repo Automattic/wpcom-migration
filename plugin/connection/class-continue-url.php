@@ -14,8 +14,7 @@ use Automattic\Jetpack\Connection\Client;
  * points the screen's button there.
  *
  * Fetches { matched, url } signed with the current user's token, since the
- * answer is theirs: it searches their sites. Checks certificates whatever the
- * connection's setting, as the start does, and takes only a WordPress.com
+ * answer is theirs: it searches their sites. Takes only a WordPress.com
  * URL. Keeps the answer in a transient per user, briefly, so a slow
  * WordPress.com doesn't hold up every load of the screen, and a failed fetch
  * a little longer. A failed fetch leaves the button the default link. Only an
@@ -209,16 +208,13 @@ class Continue_Url {
 		$args = array(
 			'method'      => 'GET',
 			'timeout'     => self::TIMEOUT,
-			'sslverify'   => true,
 			// Each hop gets its own timeout; the endpoint never redirects.
 			'redirection' => 0,
 		);
 
-		// As for the start: certificates are checked, whatever the connection
-		// package's fallback says.
-		add_filter( 'jetpack_client_verify_ssl_certs', array( Migration_Start::class, 'verify_ssl_certs' ), PHP_INT_MAX );
+		// Certificate checks follow the connection's setting, unlike the start:
+		// the host check on the URL keeps the link on WordPress.com anyway.
 		$response = Client::wpcom_json_api_request_as_user( $path, '2', $args, null, 'wpcom' );
-		remove_filter( 'jetpack_client_verify_ssl_certs', array( Migration_Start::class, 'verify_ssl_certs' ), PHP_INT_MAX );
 
 		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
 			return null;
