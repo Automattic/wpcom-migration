@@ -24,6 +24,8 @@ use Automattic\WPCOM_Migration\Reprint\Settings_Page;
 
 // The screen helpers: rendering, form posts and their expectations.
 require_once __DIR__ . '/screen-steps.php';
+// The credential metadata helpers.
+require_once __DIR__ . '/key-expiry-steps.php';
 
 // WordPress's fatal handler would swallow the message into a generic error
 // page; print it where run.sh shows the log instead.
@@ -61,6 +63,7 @@ const WPCOM_MIGRATION_E2E_MS_STEPS = array(
 	'shop-screens-super-admin-no-role',
 	'shop-screens-super-admin',
 	'shop-connect-enlists',
+	'shop-key-expiry',
 	'network-deactivation',
 );
 
@@ -448,6 +451,33 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			}
 			break;
 
+		case 'shop-key-expiry':
+			// The shop's key expiring leaves the main site's alone.
+			wpcom_migration_e2e_expect_shop( $step );
+			wpcom_migration_e2e_reset_shop();
+			$main_id = get_main_site_id();
+			switch_to_blog( $main_id );
+			wpcom_migration_e2e_store_secret( $step );
+			$main_key = Exporter::stored_public_key();
+			restore_current_blog();
+			wpcom_migration_e2e_store_secret( $step );
+
+			wpcom_migration_e2e_set_meta( Exporter::PUBLIC_KEY_OPTION, array( 'stored_at' => time() - Exporter::UNUSED_TTL - 1 ) );
+			if ( Exporter::get_state()['has_public_key'] || ! Exporter::public_key_expired() ) {
+				throw new RuntimeException( "Step '$step': the shop's key should have expired." );
+			}
+
+			switch_to_blog( $main_id );
+			$main_left = Exporter::stored_public_key();
+			$main_meta = get_option( Exporter::PUBLIC_KEY_META_OPTION );
+			$main_mark = Exporter::public_key_expired();
+			restore_current_blog();
+			if ( '' === $main_key || $main_key !== $main_left || ! is_array( $main_meta ) || $main_mark ) {
+				throw new RuntimeException( "Step '$step': the main site's key should be untouched." );
+			}
+			wpcom_migration_e2e_reset_shop();
+			break;
+
 		case 'network-deactivation':
 			// Through WordPress, from the main site, so the hooks get the
 			// network-wide flag the way WordPress passes it. The shop has only
@@ -483,10 +513,17 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 
 			foreach ( array( get_main_site_id(), $shop_id ) as $site_id ) {
 				switch_to_blog( $site_id );
-				$left = get_option( Exporter::SECRET_OPTION );
+				$left = array();
+				// The upgrade marker stays until uninstall.
+				$options = array_diff( Exporter::GUARDED_OPTIONS, array( Exporter::META_UPGRADED_OPTION ) );
+				foreach ( array_merge( $options, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION ) ) as $option ) {
+					if ( false !== get_option( $option ) ) {
+						$left[] = $option;
+					}
+				}
 				restore_current_blog();
-				if ( false !== $left ) {
-					throw new RuntimeException( "Step '$step': site $site_id should have no secret left." );
+				if ( array() !== $left ) {
+					throw new RuntimeException( "Step '$step': site $site_id should have none of these left: " . implode( ', ', $left ) );
 				}
 			}
 			if ( false !== get_site_option( Network_Sites::OPTION ) ) {

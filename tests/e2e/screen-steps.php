@@ -436,6 +436,33 @@ function wpcom_migration_e2e_screen_step( $step ) {
 			Exporter::discard_credentials();
 			break;
 
+		case 'plain-language-ignores-key':
+			// The key's text holds banned words; the check must ignore it.
+			$public_key = 'MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEApemRSAsecretReprint0123456789abcdefPEMrsa';
+			if ( ! Exporter::store_public_key( $public_key ) ) {
+				throw new RuntimeException( "Step '$step': could not store the key." );
+			}
+			try {
+				$html = wpcom_migration_e2e_render_key( $key_page );
+			} finally {
+				Exporter::discard_credentials();
+			}
+			wpcom_migration_e2e_expect_contains( $html, '<h1>Manage Migration Key</h1>', $step );
+			wpcom_migration_e2e_expect_contains( $html, '>' . esc_textarea( $public_key ) . '</textarea>', $step );
+			wpcom_migration_e2e_expect_plain_language( $html, $step );
+
+			// Banned words outside the key are still caught.
+			$caught = null;
+			try {
+				wpcom_migration_e2e_expect_plain_language( str_replace( '<h1>Manage Migration Key</h1>', '<h1>Manage public key</h1>', $html ), $step );
+			} catch ( RuntimeException $exception ) {
+				$caught = $exception;
+			}
+			if ( null === $caught || false === strpos( $caught->getMessage(), "'public key'" ) ) {
+				throw new RuntimeException( "Step '$step': the plain-language check should still catch 'public key' in the page's text." );
+			}
+			break;
+
 		case 'reject-non-administrator-key-access':
 			add_role(
 				'migration-key-options-only',
@@ -700,11 +727,15 @@ function wpcom_migration_e2e_expect_key_denied( Key_Page $page, $step ) {
  * Fails when the markup, as text, uses a word the migration key screen keeps
  * out of sight.
  *
+ * Skips textarea contents: that is the stored key, whose random text can
+ * spell a banned word such as "pem" or "rsa".
+ *
  * @param string $html Rendered markup.
  * @param string $step Name of the step, for the error message.
  * @throws RuntimeException When a forbidden word is present.
  */
 function wpcom_migration_e2e_expect_plain_language( $html, $step ) {
+	$html = preg_replace( '#(<textarea\b[^>]*>).*?(</textarea>)#is', '$1$2', $html );
 	$text = strtolower( wp_strip_all_tags( $html ) );
 	foreach ( array( 'public key', 'private key', 'pem', 'rsa', 'secret', 'reprint' ) as $word ) {
 		if ( false !== strpos( $text, $word ) ) {
