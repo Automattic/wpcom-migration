@@ -321,6 +321,11 @@ switch ( $wpcom_migration_scenario ) {
 		wpcom_migration_e2e_expect_status( $response, 400 );
 		wpcom_migration_e2e_expect_rest_error( $response, 'rest_invalid_signature' );
 
+		// A body signed with the wrong secret fails the signature, and the key stays.
+		$response = wpcom_migration_e2e_jetpack_signed_request( $remove_url, $body, null, 'not-the-secret' );
+		wpcom_migration_e2e_expect_status( $response, 400 );
+		wpcom_migration_e2e_expect_rest_error( $response, 'rest_invalid_signature' );
+
 		// The blog_id was stored: another site's remove misses, this site's removes.
 		$expected_answers = array(
 			array( $other_site_body, '{"removed":false,"reason":"blog_mismatch"}' ),
@@ -411,11 +416,13 @@ function wpcom_migration_e2e_key_signed_headers( $client, $url ) {
  * @param string      $url       REST route URL.
  * @param string      $body      JSON body to sign.
  * @param string|null $sent_body Body to send instead, to test tampering.
+ * @param string|null $secret    Secret to sign with instead, to test a bad signature.
  * @return array See wpcom_migration_e2e_request().
  */
-function wpcom_migration_e2e_jetpack_signed_request( $url, $body, $sent_body = null ) {
+function wpcom_migration_e2e_jetpack_signed_request( $url, $body, $sent_body = null, $secret = null ) {
 	// Matches WPCOM_MIGRATION_E2E_USER_TOKEN in connection-steps.php.
 	list( $token_key, $token_secret, $user_id ) = explode( '.', 'e2euserkey.e2eusersecret.1' );
+	$token_secret                               = $secret ?? $token_secret;
 
 	$query = array(
 		'_for'      => 'jetpack',
