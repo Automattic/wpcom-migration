@@ -823,7 +823,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 			// breaking the screen. A sound one is used.
 			$translations = array(
 				'Step %1$d of %2$d: %3$s' => 'Schritt %4$s: %3$s',
-				'%1$d%% · %2$s'           => '%1$s%% %s',
+				'%1$d%% · %2$s'           => '%1$d%% %3$s',
 			);
 			$translate    = static function ( $translation, $text, $domain ) use ( &$translations ) {
 				return 'wpcom-migration' === $domain && isset( $translations[ $text ] ) ? $translations[ $text ] : $translation;
@@ -1965,32 +1965,32 @@ function wpcom_migration_e2e_start_step( $step ) {
 
 			// checked_format() itself.
 			$checks = array(
-				array( '%s', 1, false, true ),
-				array( '%1$s and %1$s', 1, false, true ),
-				array( '100%% %s', 1, false, true ),
-				array( '%s %s', 1, false, false ),
-				array( '%2$s', 1, false, false ),
-				array( '%0$s', 1, false, false ),
-				array( '%1$s 50%', 1, false, false ),
-				array( '%5.2f', 1, false, false ),
+				array( '%s', 1, true ),
+				array( '%1$s and %1$s', 1, true ),
+				array( '100%% %s', 1, true ),
+				array( '%s %s', 1, false ),
+				array( '%2$s', 1, false ),
+				array( '%0$s', 1, false ),
+				array( '%1$s 50%', 1, false ),
+				array( '%5.2f', 1, false ),
 				// Values are strings by default: no %d.
-				array( '%d', 1, false, false ),
-				array( '%1$d', 1, false, false ),
-				array( '%s', 1, true, false ),
-				array( '%2$d of %1$d', 2, true, true ),
-				array( '%1$s: %2$d', 2, true, true ),
+				array( '%d', 1, false ),
+				array( '%1$d', 1, false ),
 				// Unless the caller allows 'ds'.
-				array( '%d', 1, false, true, 'ds' ),
-				array( '%1$d', 1, false, true, 'ds' ),
-				array( '%s', 1, false, true, 'ds' ),
-				array( '%d %d', 1, false, false, 'ds' ),
-				array( '%5.2f', 1, false, false, 'ds' ),
-				array( '%u', 1, false, false, 'ds' ),
+				array( '%d', 1, true, 'ds' ),
+				array( '%1$d', 1, true, 'ds' ),
+				array( '%s', 1, true, 'ds' ),
+				array( '%2$d of %1$d', 2, true, 'ds' ),
+				array( '%1$s: %2$d', 2, true, 'ds' ),
+				array( '%3$d', 2, false, 'ds' ),
+				array( '%d %d', 1, false, 'ds' ),
+				array( '%5.2f', 1, false, 'ds' ),
+				array( '%u', 1, false, 'ds' ),
 			);
 			foreach ( $checks as $check ) {
-				$fits = 'original' !== Settings_Page::checked_format( $check[0], 'original', $check[1], $check[2], $check[4] ?? 's' );
-				if ( $check[3] !== $fits ) {
-					throw new RuntimeException( "Step '$step': " . $check[0] . ( $check[3] ? ' should fit.' : ' should not fit.' ) );
+				$fits = 'original' !== Settings_Page::checked_format( $check[0], 'original', $check[1], $check[3] ?? 's' );
+				if ( $check[2] !== $fits ) {
+					throw new RuntimeException( "Step '$step': " . $check[0] . ( $check[2] ? ' should fit.' : ' should not fit.' ) );
 				}
 			}
 
@@ -2011,10 +2011,10 @@ function wpcom_migration_e2e_start_step( $step ) {
 			$translations = array( 'WordPress.com blog ID: %d' => 'WordPress.com-Blog-ID: %s (%s)' );
 			add_filter( 'gettext', $translate, 10, 3 );
 			/* translators: %d: WordPress.com blog ID. */
-			$bad          = Settings_Page::checked_format( __( 'WordPress.com blog ID: %d', 'wpcom-migration' ), 'WordPress.com blog ID: %d', 1, false, 'ds' );
+			$bad          = Settings_Page::checked_format( __( 'WordPress.com blog ID: %d', 'wpcom-migration' ), 'WordPress.com blog ID: %d', 1, 'ds' );
 			$translations = array( 'WordPress.com blog ID: %d' => 'WordPress.com-Blog-ID: %d' );
 			/* translators: %d: WordPress.com blog ID. */
-			$good = Settings_Page::checked_format( __( 'WordPress.com blog ID: %d', 'wpcom-migration' ), 'WordPress.com blog ID: %d', 1, false, 'ds' );
+			$good = Settings_Page::checked_format( __( 'WordPress.com blog ID: %d', 'wpcom-migration' ), 'WordPress.com blog ID: %d', 1, 'ds' );
 			remove_filter( 'gettext', $translate, 10 );
 			if ( 'WordPress.com blog ID: %d' !== $bad || 'WordPress.com-Blog-ID: %d' !== $good ) {
 				throw new RuntimeException( "Step '$step': the blog ID's format should keep a sound translation and give way to the untranslated text: $bad, $good." );

@@ -27,8 +27,10 @@ require_once __DIR__ . '/start-steps.php';
 // Opening tag of the script's container.
 const WPCOM_MIGRATION_E2E_CONTAINER = '<div id="wpcom-migration-screen">';
 
-// The server's screen's line where the script would ask again.
-const WPCOM_MIGRATION_E2E_RELOAD = 'Reload this page to see the latest on your migration.';
+// The server's screen's line where the script would ask again, and its
+// opening tag, by whose class the line hides while the script loads.
+const WPCOM_MIGRATION_E2E_RELOAD     = 'Reload this page to see the latest on your migration.';
+const WPCOM_MIGRATION_E2E_RELOAD_TAG = '<p class="wpcom-migration-guidance wpcom-migration-reload-hint">';
 
 /**
  * Runs one step.
@@ -76,10 +78,15 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			$html = wpcom_migration_e2e_render_start_screen();
 			wpcom_migration_e2e_expect_not_contains( $html, WPCOM_MIGRATION_E2E_CONTAINER, $step );
 			wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_PROGRESS, $step );
-			wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_RELOAD, $step );
+			wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_RELOAD_TAG . WPCOM_MIGRATION_E2E_RELOAD . '</p>', $step );
 			wpcom_migration_e2e_enqueue_screen();
 			wpcom_migration_e2e_expect_not_drawn_in_browser( $step );
 			wpcom_migration_e2e_expect_no_scripts( $step );
+			// In the container, the line hides while the script loads and
+			// shows again where the script keeps the server's screen.
+			$css = (string) file_get_contents( WP_PLUGIN_DIR . '/wpcom-migration/reprint/settings-page.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file.
+			wpcom_migration_e2e_expect_contains( $css, ".js #wpcom-migration-screen .wpcom-migration-reload-hint {\n\tdisplay: none;", $step );
+			wpcom_migration_e2e_expect_contains( $css, "#wpcom-migration-screen[data-fallback] .wpcom-migration-reload-hint {\n\tdisplay: block;", $step );
 
 			// By default, the container holds the identical screen, and the
 			// account stays outside it.
@@ -962,7 +969,7 @@ function wpcom_migration_e2e_expect_screens( $step ) {
 		wpcom_migration_e2e_expect_equals( $screen, $view['screen'], "$step: $screen" );
 		wpcom_migration_e2e_expect_equals( in_array( $screen, Screen_State::POLLING, true ), $view['poll'], "$step: $screen" );
 		// It says to reload exactly where the script would ask again.
-		$reload = false !== strpos( $html, WPCOM_MIGRATION_E2E_RELOAD );
+		$reload = false !== strpos( $html, WPCOM_MIGRATION_E2E_RELOAD_TAG . WPCOM_MIGRATION_E2E_RELOAD );
 		wpcom_migration_e2e_expect_equals( $view['poll'], $reload, "$step: $screen" );
 		wpcom_migration_e2e_expect_equals( true, $view['known'], "$step: $screen" );
 		foreach ( $view['links'] as $url ) {

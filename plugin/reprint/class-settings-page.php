@@ -514,7 +514,7 @@ class Settings_Page {
 		$step    = $view['step'];
 		$percent = $view['percent'];
 		$message = $view['message'];
-		$formats = \Automattic\WPCOM_Migration\Migration_Status::progress_formats();
+		$formats = self::progress_formats();
 
 		self::render_sentence( __( 'Your migration is under way. This site will stay online while it\'s copied.', 'wpcom-migration' ) );
 
@@ -580,12 +580,30 @@ class Settings_Page {
 	}
 
 	/**
+	 * How the progress bar's text reads: step, with the step's number, the
+	 * count and its label; percent, with the percent and that text.
+	 *
+	 * @return array{step: string, percent: string}
+	 */
+	private static function progress_formats() {
+		return array(
+			/* translators: 1: the current step's number, 2: how many steps there are, 3: the current step, such as "Copying your site". */
+			'step'    => self::checked_format( __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), 'Step %1$d of %2$d: %3$s', 3, 'ds' ),
+			/* translators: 1: how far along the migration is, as a percent, 2: the current step, such as "Step 2 of 4: Checking your site". */
+			'percent' => self::checked_format( __( '%1$d%% · %2$s', 'wpcom-migration' ), '%1$d%% · %2$s', 2, 'ds' ),
+		);
+	}
+
+	/**
 	 * Renders the line that says to reload for news, on the screens whose
-	 * state can change on their own. The browser script keeps them current
-	 * without it; this is for when that script doesn't run.
+	 * state can change on their own. In the browser script's container it
+	 * is hidden while the script loads, and shown again if the script
+	 * leaves the server's screen in place.
 	 */
 	private static function render_reload_hint() {
-		self::render_sentence( __( 'Reload this page to see the latest on your migration.', 'wpcom-migration' ) );
+		echo '<p class="wpcom-migration-guidance wpcom-migration-reload-hint">'
+			. esc_html__( 'Reload this page to see the latest on your migration.', 'wpcom-migration' )
+			. '</p>';
 	}
 
 	/**
@@ -633,22 +651,19 @@ class Settings_Page {
 	 * original. A bad placeholder makes sprintf() throw on PHP 8.
 	 *
 	 * Placeholders fit when each is %%, %N$s with N up to $count, or %s (at
-	 * most $count of these), where s is any of $conversions. With
-	 * $numbered_only, only %% and %N$s or %N$d fit.
+	 * most $count of these), where s is any of $conversions.
 	 *
-	 * @param string $translated    The translated format.
-	 * @param string $original      The msgid of $translated.
-	 * @param int    $count         How many values it gets, up to 9.
-	 * @param bool   $numbered_only Whether only numbered placeholders fit.
-	 * @param string $conversions   Allowed conversions unless $numbered_only;
-	 *                              'ds' for an int.
+	 * @param string $translated  The translated format.
+	 * @param string $original    The msgid of $translated.
+	 * @param int    $count       How many values it gets, up to 9.
+	 * @param string $conversions Allowed conversions; 'ds' for an int.
 	 * @return string
 	 */
-	public static function checked_format( $translated, $original, $count, $numbered_only = false, $conversions = 's' ) {
+	public static function checked_format( $translated, $original, $count, $conversions = 's' ) {
 		$unnumbered = 0;
 		$fits       = true;
 		$rest       = preg_replace_callback(
-			$numbered_only ? '/%%|%([1-9])\$[ds]/' : '/%%|%(?:([1-9])\$)?[' . preg_quote( $conversions, '/' ) . ']/',
+			'/%%|%(?:([1-9])\$)?[' . preg_quote( $conversions, '/' ) . ']/',
 			static function ( $placeholder ) use ( $count, &$unnumbered, &$fits ) {
 				if ( '%%' === $placeholder[0] ) {
 					return '';

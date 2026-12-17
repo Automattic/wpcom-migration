@@ -80,7 +80,7 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 		// would get the same.
 		setNotice( {
 			type: 'warning',
-			message: __( 'Refresh this page to see the latest on your migration.', 'wpcom-migration' ),
+			message: __( 'Reload this page to see the latest on your migration.', 'wpcom-migration' ),
 			actions: [],
 		} );
 		return null;

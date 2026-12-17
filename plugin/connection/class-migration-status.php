@@ -10,7 +10,6 @@ namespace Automattic\WPCOM_Migration;
 use Automattic\Jetpack\Connection\Client;
 use Automattic\WPCOM_Migration\Reprint\REST_Controller;
 use Automattic\WPCOM_Migration\Reprint\Screen_State;
-use Automattic\WPCOM_Migration\Reprint\Settings_Page;
 use WP_REST_Response;
 use WP_REST_Server;
 
@@ -370,22 +369,6 @@ class Migration_Status {
 			),
 			'step'    => 'running' === $state ? 2 : 1,
 			'percent' => $percent,
-		);
-	}
-
-	/**
-	 * How the server's progress bar text reads: step, with the step's
-	 * number, the count and its label; percent, with the percent and that
-	 * text.
-	 *
-	 * @return array{step: string, percent: string}
-	 */
-	public static function progress_formats() {
-		return array(
-			/* translators: 1: the current step's number, 2: how many steps there are, 3: the current step, such as "Copying your site". */
-			'step'    => Settings_Page::checked_format( __( 'Step %1$d of %2$d: %3$s', 'wpcom-migration' ), 'Step %1$d of %2$d: %3$s', 3, true ),
-			/* translators: 1: how far along the migration is, as a percent, 2: the current step, such as "Step 2 of 4: Checking your site". */
-			'percent' => Settings_Page::checked_format( __( '%1$d%% · %2$s', 'wpcom-migration' ), '%1$d%% · %2$s', 2, true ),
 		);
 	}
 

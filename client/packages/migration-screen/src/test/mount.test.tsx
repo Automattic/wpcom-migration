@@ -49,6 +49,7 @@ describe( 'mount', () => {
 		expect( await mounted( container ) ).toBe( true );
 		expect( fetch ).not.toHaveBeenCalled();
 		expect( container.dataset.mounted ).toBe( 'true' );
+		expect( container.dataset.fallback ).toBeUndefined();
 		expect( container.querySelector( '.server-rendered' ) ).toBeNull();
 		expect( container.querySelector( '[data-screen="progress"]' ) ).not.toBeNull();
 	} );
@@ -63,6 +64,8 @@ describe( 'mount', () => {
 		expect( await mounted( container ) ).toBe( false );
 		expect( fetch ).not.toHaveBeenCalled();
 		expect( container.dataset.mounted ).toBeUndefined();
+		// Shows the server's line to reload.
+		expect( container.dataset.fallback ).toBe( 'true' );
 		expect( container.querySelector( '.server-rendered' ) ).not.toBeNull();
 		expect( container.querySelector( '[data-screen]' ) ).toBeNull();
 	} );
@@ -77,6 +80,7 @@ describe( 'mount', () => {
 		expect( await mounted( container ) ).toBe( false );
 		expect( fetch ).toHaveBeenCalledTimes( 1 );
 		expect( container.dataset.mounted ).toBeUndefined();
+		expect( container.dataset.fallback ).toBe( 'true' );
 		expect( container.querySelector( '.server-rendered' ) ).not.toBeNull();
 	} );
 } );

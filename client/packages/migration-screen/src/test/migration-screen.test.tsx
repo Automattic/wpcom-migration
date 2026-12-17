@@ -412,7 +412,7 @@ describe( 'polling', () => {
 		await wait( 5 );
 		expect( statusCalls().map( ( call ) => call.nonce ) ).toEqual( [ 'aaaaaaaaaa', 'bbbbbbbbbb' ] );
 		expect( calls.filter( ( call ) => call.url.includes( 'rest-nonce' ) ) ).toHaveLength( 1 );
-		expect( container.querySelector( '.components-notice' )?.textContent ).toContain( 'Refresh this page' );
+		expect( container.querySelector( '.components-notice' )?.textContent ).toContain( 'Reload this page to see the latest on your migration.' );
 
 		await wait( 3600 );
 		expect( statusCalls() ).toHaveLength( 2 );
@@ -440,7 +440,7 @@ describe( 'polling', () => {
 
 		await wait( 5 );
 		expect( statusCalls() ).toHaveLength( 1 );
-		expect( container.querySelector( '.components-notice' )?.textContent ).toContain( 'Refresh this page' );
+		expect( container.querySelector( '.components-notice' )?.textContent ).toContain( 'Reload this page to see the latest on your migration.' );
 	} );
 
 	it( 'keeps the screen and backs off on errors', async () => {
