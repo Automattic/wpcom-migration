@@ -514,7 +514,9 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			foreach ( array( get_main_site_id(), $shop_id ) as $site_id ) {
 				switch_to_blog( $site_id );
 				$left = array();
-				foreach ( array_merge( Exporter::GUARDED_OPTIONS, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION ) ) as $option ) {
+				// The upgrade marker stays until uninstall.
+				$options = array_diff( Exporter::GUARDED_OPTIONS, array( Exporter::META_UPGRADED_OPTION ) );
+				foreach ( array_merge( $options, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION ) ) as $option ) {
 					if ( false !== get_option( $option ) ) {
 						$left[] = $option;
 					}

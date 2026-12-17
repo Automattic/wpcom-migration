@@ -213,12 +213,27 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 				throw new RuntimeException( "Step '$step': a key without metadata should be kept." );
 			}
 			wpcom_migration_e2e_expect_meta( Exporter::PUBLIC_KEY_OPTION, Utils::public_key_fingerprint( $public_key ), 'api', 0, $step );
+
+			// The upgrade only adds missing metadata, so running it again,
+			// as after a crash or in a second request, can't extend the grace.
+			wpcom_migration_e2e_set_meta( Exporter::PUBLIC_KEY_OPTION, array( 'stored_at' => time() - Exporter::UNUSED_TTL - 1 ) );
+			delete_option( Exporter::META_UPGRADED_OPTION );
+			$events = wpcom_migration_e2e_count_events();
+			if ( '' !== Exporter::stored_public_key() || 1 !== ( $events->counts['public_key_expired'] ?? 0 ) ) {
+				throw new RuntimeException( "Step '$step': a second upgrade should not restart the grace." );
+			}
+
+			// Once the marker is set, a key without metadata gets none.
+			if ( ! get_option( Exporter::META_UPGRADED_OPTION ) ) {
+				throw new RuntimeException( "Step '$step': the upgrade should set its marker." );
+			}
+			wpcom_migration_e2e_expect_refused( Exporter::PUBLIC_KEY_OPTION, $step );
 			Exporter::discard_public_key();
 			break;
 
 		case 'same-key-restored-during-expiry':
 			// The key is judged expired, then WordPress.com installs the same
-			// key again before the expiry's deletes run. The key must survive.
+			// key again before the expiry's delete runs. The key must survive.
 			list( , $public_key ) = PublicKeyClient::generate_keypair();
 			if ( ! Exporter::store_public_key( $public_key, 'api' ) ) {
 				throw new RuntimeException( "Step '$step': could not store a key." );
@@ -248,13 +263,67 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			if ( true !== $restored ) {
 				throw new RuntimeException( "Step '$step': the key should be stored again mid-expiry." );
 			}
-			if ( $public_key !== $stored || wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_OPTION ) !== $public_key ) {
+			// The racing read may refuse; the next one sees the key.
+			if ( ! in_array( $stored, array( '', $public_key ), true ) || Exporter::stored_public_key() !== $public_key ) {
 				throw new RuntimeException( "Step '$step': the key stored again should survive." );
 			}
 			if ( isset( $events->counts['public_key_expired'] ) || Exporter::public_key_expired() ) {
 				throw new RuntimeException( "Step '$step': nothing expired, so nothing should say so." );
 			}
 			wpcom_migration_e2e_expect_meta( Exporter::PUBLIC_KEY_OPTION, Utils::public_key_fingerprint( $public_key ), 'api', 1, $step );
+			Exporter::discard_public_key();
+			break;
+
+		case 'same-key-saved-after-expiry':
+			// The expiry's delete lands, then the same key is installed again
+			// before the expiring request ends. The key must stay live.
+			list( , $public_key ) = PublicKeyClient::generate_keypair();
+			if ( ! Exporter::store_public_key( $public_key, 'api' ) ) {
+				throw new RuntimeException( "Step '$step': could not store a key." );
+			}
+			wpcom_migration_e2e_set_meta( Exporter::PUBLIC_KEY_OPTION, array( 'stored_at' => time() - Exporter::UNUSED_TTL - 1 ) );
+
+			// Stores on the first query after the metadata's delete.
+			$restored = null;
+			$deleted  = false;
+			$resave   = static function ( $query ) use ( $public_key, &$resave, &$restored, &$deleted ) {
+				if ( $deleted ) {
+					remove_filter( 'query', $resave );
+					$restored = Exporter::store_public_key( $public_key, 'api' );
+				} elseif ( preg_match( '/^\s*DELETE\b/i', $query ) && false !== strpos( $query, Exporter::PUBLIC_KEY_META_OPTION ) ) {
+					$deleted = true;
+				}
+				return $query;
+			};
+			add_filter( 'query', $resave );
+			Exporter::stored_public_key();
+			remove_filter( 'query', $resave );
+
+			if ( true !== $restored ) {
+				throw new RuntimeException( "Step '$step': the key should be stored again after the expiry." );
+			}
+			if ( Exporter::stored_public_key() !== $public_key ) {
+				throw new RuntimeException( "Step '$step': the key stored again should be live." );
+			}
+			wpcom_migration_e2e_expect_meta( Exporter::PUBLIC_KEY_OPTION, Utils::public_key_fingerprint( $public_key ), 'api', 1, $step );
+			Exporter::discard_public_key();
+			break;
+
+		case 'mismatch-records-nothing':
+			// A store of K2 has written its metadata but not yet the key, so
+			// K1 still sits beside K2's metadata. K1 isn't live, and nothing
+			// expires.
+			list( , $first_key )  = PublicKeyClient::generate_keypair();
+			list( , $second_key ) = PublicKeyClient::generate_keypair();
+			if ( ! Exporter::store_public_key( $first_key, 'api' ) ) {
+				throw new RuntimeException( "Step '$step': could not store a key." );
+			}
+			wpcom_migration_e2e_set_meta( Exporter::PUBLIC_KEY_OPTION, array( 'key_id' => Utils::public_key_fingerprint( $second_key ) ) );
+			$meta_before = wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION );
+			wpcom_migration_e2e_expect_refused( Exporter::PUBLIC_KEY_OPTION, $step );
+			if ( wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_OPTION ) !== $first_key || wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION ) !== $meta_before || Exporter::public_key_expired() ) {
+				throw new RuntimeException( "Step '$step': a mismatch should change nothing." );
+			}
 			Exporter::discard_public_key();
 			break;
 
@@ -312,23 +381,30 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			}
 			wpcom_migration_e2e_expect_meta( Exporter::SECRET_OPTION, substr( hash( 'sha256', $secret ), 0, 16 ), '', 0, $step );
 
-			// Once only: deleting its metadata now expires it.
+			// Once only: without its metadata it's refused now.
 			delete_option( Exporter::SECRET_META_OPTION );
-			wpcom_migration_e2e_expect_secret_expired( $step );
+			wpcom_migration_e2e_expect_refused( Exporter::SECRET_OPTION, $step );
 
-			// So does metadata for another secret.
+			// So it is beside metadata for another secret.
 			Exporter::store_secret( $secret );
 			wpcom_migration_e2e_set_meta( Exporter::SECRET_OPTION, array( 'key_id' => 'another-secret' ) );
-			wpcom_migration_e2e_expect_secret_expired( $step );
+			wpcom_migration_e2e_expect_refused( Exporter::SECRET_OPTION, $step );
 
-			// A site whose first secret came after #47 never gets the grace.
+			// A discard keeps the marker, so it can't grant the grace again.
 			Exporter::discard_site_credentials();
-			if ( false !== get_option( Exporter::META_UPGRADED_OPTION ) ) {
-				throw new RuntimeException( "Step '$step': discarding the credentials should delete the upgrade marker." );
+			if ( ! get_option( Exporter::META_UPGRADED_OPTION ) ) {
+				throw new RuntimeException( "Step '$step': discarding the credentials should keep the upgrade marker." );
 			}
 			Exporter::store_secret( $secret );
 			delete_option( Exporter::SECRET_META_OPTION );
-			wpcom_migration_e2e_expect_secret_expired( $step );
+			wpcom_migration_e2e_expect_refused( Exporter::SECRET_OPTION, $step );
+			Exporter::discard_secret();
+
+			// Uninstalling clears it.
+			do_action( 'uninstall_' . plugin_basename( WP_PLUGIN_DIR . '/wpcom-migration/wpcom_migration.php' ) );
+			if ( false !== get_option( Exporter::META_UPGRADED_OPTION ) ) {
+				throw new RuntimeException( "Step '$step': uninstalling should delete the upgrade marker." );
+			}
 			Utils::override_key_auth_required_for_tests( null );
 			break;
 
@@ -372,6 +448,7 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 				$wpdb->update( $wpdb->options, array( 'option_value' => $second_key ), array( 'option_name' => Exporter::PUBLIC_KEY_OPTION ) );
 				$wpdb->update( $wpdb->options, array( 'option_value' => maybe_serialize( $second_meta ) ), array( 'option_name' => Exporter::PUBLIC_KEY_META_OPTION ) );
 				// phpcs:enable
+				wp_cache_delete( Exporter::PUBLIC_KEY_OPTION, 'options' );
 				wp_cache_delete( Exporter::PUBLIC_KEY_META_OPTION, 'options' );
 				return $value;
 			};
@@ -380,7 +457,8 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			$stored = Exporter::stored_public_key();
 			remove_filter( 'option_' . Exporter::PUBLIC_KEY_META_OPTION, $race );
 
-			if ( $second_key !== $stored ) {
+			// The racing read may refuse; the next one sees K2.
+			if ( ! in_array( $stored, array( '', $second_key ), true ) || Exporter::stored_public_key() !== $second_key ) {
 				throw new RuntimeException( "Step '$step': the key stored meanwhile should survive." );
 			}
 			if ( isset( $events->counts['public_key_expired'] ) || Exporter::public_key_expired() ) {
@@ -427,9 +505,18 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			if ( 1 !== ( $events->counts['secret_expired'] ?? 0 ) ) {
 				throw new RuntimeException( "Step '$step': expected one secret_expired event, got: " . wp_json_encode( $events->counts ) );
 			}
-			if ( false !== get_option( Exporter::SECRET_OPTION ) || false !== get_option( Exporter::SECRET_META_OPTION ) || Exporter::public_key_expired() ) {
-				throw new RuntimeException( "Step '$step': the secret and its metadata should be gone, and no key marked expired." );
+			if ( '' !== Exporter::stored_secret() || false !== wpcom_migration_e2e_raw_option( Exporter::SECRET_META_OPTION ) || Exporter::public_key_expired() ) {
+				throw new RuntimeException( "Step '$step': the secret's metadata should be gone, and no key marked expired." );
 			}
+
+			// Saving the same secret again makes it live.
+			wpcom_migration_e2e_post( Manual_Page::SAVE_SECRET_ACTION, array( Manual_Page::SECRET_FIELD => $secret ) );
+			wpcom_migration_e2e_expect_manual_redirect( add_query_arg( Manual_Page::NOTICE_QUERY_ARG, 'saved', Manual_Page::page_url() ), $step );
+			if ( Exporter::stored_secret() !== $secret ) {
+				throw new RuntimeException( "Step '$step': the secret saved again should be live." );
+			}
+			wpcom_migration_e2e_expect_served( wpcom_migration_e2e_signed_export( new Site_Export_HMAC_Client( $secret ) ), $step );
+			Exporter::discard_secret();
 			Utils::override_key_auth_required_for_tests( null );
 			break;
 
@@ -500,8 +587,8 @@ function wpcom_migration_e2e_expect_meta( $option, $key_id, $source, $user_id, $
 }
 
 /**
- * Fails unless the public key, its metadata and nothing else are gone, and
- * the key is marked expired.
+ * Fails unless the public key reads as missing, its metadata is gone, and
+ * the key is marked expired. The key's own row may remain.
  *
  * @param string $step Step name.
  * @throws RuntimeException When they aren't.
@@ -510,9 +597,8 @@ function wpcom_migration_e2e_expect_key_gone( $step ) {
 	if ( '' !== Key_Page::stored_key() || Exporter::get_state()['has_public_key'] ) {
 		throw new RuntimeException( "Step '$step': the expired key should read as missing." );
 	}
-	wp_cache_delete( Exporter::PUBLIC_KEY_OPTION, 'options' );
-	if ( false !== get_option( Exporter::PUBLIC_KEY_OPTION ) || false !== get_option( Exporter::PUBLIC_KEY_META_OPTION ) ) {
-		throw new RuntimeException( "Step '$step': the key and its metadata should be deleted." );
+	if ( false !== wpcom_migration_e2e_raw_option( Exporter::PUBLIC_KEY_META_OPTION ) ) {
+		throw new RuntimeException( "Step '$step': the key's metadata should be deleted." );
 	}
 	if ( ! Exporter::public_key_expired() ) {
 		throw new RuntimeException( "Step '$step': the key should be marked expired." );
@@ -563,20 +649,23 @@ function wpcom_migration_e2e_raw_option( $option ) {
 }
 
 /**
- * Fails unless the stored secret reads as expired, and is deleted.
+ * Fails unless a stored credential without metadata of its own reads as
+ * missing, records no expiry, and keeps its row.
  *
- * @param string $step Step name.
+ * @param string $option The credential's option.
+ * @param string $step   Step name.
  * @throws RuntimeException When it doesn't.
  */
-function wpcom_migration_e2e_expect_secret_expired( $step ) {
-	wp_cache_delete( Exporter::SECRET_META_OPTION, 'options' );
+function wpcom_migration_e2e_expect_refused( $option, $step ) {
+	wp_cache_delete( Exporter::META_OPTIONS[ $option ], 'options' );
 	wp_cache_delete( 'notoptions', 'options' );
 	$events = wpcom_migration_e2e_count_events();
-	if ( '' !== Exporter::stored_secret() || false !== wpcom_migration_e2e_raw_option( Exporter::SECRET_OPTION ) ) {
-		throw new RuntimeException( "Step '$step': a secret without its own metadata should be expired and deleted." );
+	$state  = Exporter::get_state();
+	if ( $state[ Exporter::SECRET_OPTION === $option ? 'has_secret' : 'has_public_key' ] ) {
+		throw new RuntimeException( "Step '$step': a credential without its own metadata should be refused." );
 	}
-	if ( 1 !== ( $events->counts['secret_expired'] ?? 0 ) ) {
-		throw new RuntimeException( "Step '$step': expected one secret_expired event, got: " . wp_json_encode( $events->counts ) );
+	if ( array() !== $events->counts || false === wpcom_migration_e2e_raw_option( $option ) ) {
+		throw new RuntimeException( "Step '$step': refusing it should record and delete nothing, got: " . wp_json_encode( $events->counts ) );
 	}
 }
 

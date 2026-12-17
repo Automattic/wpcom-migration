@@ -56,6 +56,14 @@
 		},
 		{
 			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/key-expiry-steps.php'; wpcom_migration_e2e_key_expiry_step( 'same-key-saved-after-expiry' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/key-expiry-steps.php'; wpcom_migration_e2e_key_expiry_step( 'mismatch-records-nothing' );"
+		},
+		{
+			"step": "runPHP",
 			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/key-expiry-steps.php'; wpcom_migration_e2e_key_expiry_step( 'paste-same-key-restarts' );"
 		},
 		{

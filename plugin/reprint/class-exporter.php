@@ -75,9 +75,8 @@ class Exporter {
 	const PUBLIC_KEY_EXPIRED_OPTION = 'wpcom_migration_reprint_public_key_expired_at';
 
 	/**
-	 * Option listing the credential options whose metadata is past its
-	 * one-time upgrade. After it, a credential without metadata of its own
-	 * counts as expired.
+	 * Option set once credentials stored before #47 have their metadata.
+	 * After that, a credential without metadata of its own isn't live.
 	 *
 	 * @var string
 	 */
@@ -397,7 +396,6 @@ class Exporter {
 		foreach ( self::META_OPTIONS as $option ) {
 			delete_option( $option );
 		}
-		delete_option( self::META_UPGRADED_OPTION );
 		delete_option( self::PUBLIC_KEY_SOURCE_OPTION );
 		delete_option( self::PUBLIC_KEY_EXPIRED_OPTION );
 		foreach ( self::OBSOLETE_OPTIONS as $option ) {
@@ -478,12 +476,8 @@ class Exporter {
 	 * Stores a credential with new metadata, starting its clock now even when
 	 * the value is unchanged.
 	 *
-	 * The metadata goes first. A request expiring the old credential deletes
-	 * its metadata only while it is the row it judged, so after this rewrite
-	 * that delete misses and the credential stays. A failed write reports
-	 * failure: one before the credential's leaves the old credential as it
-	 * was; one after it leaves the old credential with metadata that isn't
-	 * its own, so it counts as expired, and it was being replaced anyway.
+	 * The metadata goes first, so until the credential lands the old one has
+	 * metadata that isn't its own and isn't live.
 	 *
 	 * @param string $option The credential's option.
 	 * @param string $value  The credential.
@@ -491,7 +485,7 @@ class Exporter {
 	 * @return bool Whether the credential and its metadata are now stored.
 	 */
 	private static function store_credential( $option, $value, $source ) {
-		self::mark_meta_upgraded( $option );
+		self::upgrade_meta();
 
 		return self::write_checked( self::META_OPTIONS[ $option ], self::new_meta( $option, $value, $source ) )
 			&& self::write_checked( $option, $value );
@@ -526,30 +520,27 @@ class Exporter {
 	}
 
 	/**
-	 * Whether a credential type is past its one-time metadata upgrade.
-	 *
-	 * @param string $option The credential's option.
-	 * @return bool
+	 * Gives each credential stored before #47 metadata starting its clock
+	 * now, so the upgrade doesn't cut off a running migration. Runs until the
+	 * marker is set, and is safe to run twice: it only adds missing rows.
 	 */
-	private static function meta_upgraded( $option ) {
-		$upgraded = get_option( self::META_UPGRADED_OPTION, array() );
-		return is_array( $upgraded ) && in_array( $option, $upgraded, true );
-	}
-
-	/**
-	 * Records that a credential type is past its one-time metadata upgrade.
-	 *
-	 * @param string $option The credential's option.
-	 */
-	private static function mark_meta_upgraded( $option ) {
-		if ( self::meta_upgraded( $option ) ) {
+	private static function upgrade_meta() {
+		if ( get_option( self::META_UPGRADED_OPTION ) ) {
 			return;
 		}
 
-		$upgraded   = get_option( self::META_UPGRADED_OPTION, array() );
-		$upgraded   = is_array( $upgraded ) ? $upgraded : array();
-		$upgraded[] = $option;
-		self::write_option( self::META_UPGRADED_OPTION, $upgraded );
+		foreach ( self::META_OPTIONS as $option => $meta_option ) {
+			$value = get_option( $option );
+			if ( ! is_string( $value ) || '' === $value ) {
+				continue;
+			}
+
+			$meta            = self::new_meta( $option, $value, self::PUBLIC_KEY_OPTION === $option ? self::legacy_source() : '' );
+			$meta['user_id'] = 0;
+			self::add_option_if_missing( $meta_option, $meta );
+		}
+
+		self::write_option( self::META_UPGRADED_OPTION, true );
 	}
 
 	/**
@@ -594,48 +585,17 @@ class Exporter {
 	/**
 	 * A credential's metadata, or null when it has none of its own.
 	 *
-	 * A credential stored before #47 has none. The first such credential of
-	 * each type gets metadata starting its clock now, so the upgrade doesn't
-	 * cut off a running migration. Only once: after that, or once a
-	 * credential of the type was stored, missing or mismatched metadata
-	 * means expired, so deleting the metadata can't keep a credential alive.
-	 *
 	 * @param string $option The credential's option.
 	 * @param string $value  The credential.
 	 * @return array|null
 	 */
 	private static function credential_meta( $option, $value ) {
-		$meta_option = self::META_OPTIONS[ $option ];
-		$meta        = get_option( $meta_option );
-		if ( self::meta_matches( $meta, $option, $value ) ) {
+		$meta = get_option( self::META_OPTIONS[ $option ] );
+		if ( is_array( $meta ) && isset( $meta['key_id'], $meta['stored_at'] ) && self::credential_id( $option, $value ) === $meta['key_id'] ) {
 			return $meta;
 		}
 
-		if ( false !== $meta || self::meta_upgraded( $option ) ) {
-			return null;
-		}
-
-		$meta            = self::new_meta( $option, $value, self::PUBLIC_KEY_OPTION === $option ? self::legacy_source() : '' );
-		$meta['user_id'] = 0;
-		if ( ! self::add_option_if_missing( $meta_option, $meta ) ) {
-			// Written meanwhile, by a store or another request upgrading it.
-			$meta = get_option( $meta_option );
-			return self::meta_matches( $meta, $option, $value ) ? $meta : null;
-		}
-		self::mark_meta_upgraded( $option );
-		return $meta;
-	}
-
-	/**
-	 * Whether metadata is a credential's own.
-	 *
-	 * @param mixed  $meta   The metadata option's value.
-	 * @param string $option The credential's option.
-	 * @param string $value  The credential.
-	 * @return bool
-	 */
-	private static function meta_matches( $meta, $option, $value ) {
-		return is_array( $meta ) && isset( $meta['key_id'], $meta['stored_at'] ) && self::credential_id( $option, $value ) === $meta['key_id'];
+		return null;
 	}
 
 	/**
@@ -685,16 +645,12 @@ class Exporter {
 	/**
 	 * How the stored public key got here.
 	 *
-	 * @return string 'api', 'pasted', or '' for a key stored before the
-	 *                source was recorded.
+	 * @return string 'api', 'pasted', or '' when not recorded.
 	 */
 	public static function public_key_source() {
-		$meta = get_option( self::PUBLIC_KEY_META_OPTION );
-		if ( is_array( $meta ) && in_array( $meta['source'] ?? '', array( 'api', 'pasted' ), true ) ) {
-			return $meta['source'];
-		}
-
-		return self::legacy_source();
+		$meta   = get_option( self::PUBLIC_KEY_META_OPTION );
+		$source = is_array( $meta ) ? ( $meta['source'] ?? '' ) : '';
+		return in_array( $source, array( 'api', 'pasted' ), true ) ? $source : '';
 	}
 
 	/**
@@ -776,6 +732,8 @@ class Exporter {
 			);
 		}
 
+		self::upgrade_meta();
+
 		$has_secret     = '' !== self::live_credential( self::SECRET_OPTION );
 		$has_public_key = '' !== self::live_credential( self::PUBLIC_KEY_OPTION );
 
@@ -787,8 +745,12 @@ class Exporter {
 	}
 
 	/**
-	 * The credential stored in an option, or '' for none. A credential unused
-	 * for UNUSED_TTL is deleted here, where every read goes, so no cron is needed.
+	 * The credential stored in an option, or '' for none.
+	 *
+	 * Its metadata decides: a credential is live only while its own metadata
+	 * is there and it was stored or used within UNUSED_TTL. Expiry deletes
+	 * just that metadata, here where every read goes, so no cron is needed.
+	 * The credential's row stays, unread, until a store or discard replaces it.
 	 *
 	 * @param string $option The credential's option.
 	 * @return string
@@ -799,24 +761,21 @@ class Exporter {
 			return '';
 		}
 
+		// No metadata of its own: expired, or a store of another value is
+		// under way.
 		$meta = self::credential_meta( $option, $value );
 		if ( null === $meta ) {
-			// The metadata row, if any, isn't this credential's: leave it be.
-			$expired = self::delete_option_if( $option, $value );
-		} elseif ( time() < max( (int) $meta['stored_at'], (int) ( $meta['last_used_at'] ?? 0 ) ) + self::UNUSED_TTL ) {
-			return $value;
-		} else {
-			// Metadata first: every store rewrites it, so a store since the
-			// read makes this miss and the credential stays.
-			$expired = self::delete_option_if( self::META_OPTIONS[ $option ], maybe_serialize( $meta ) )
-				&& self::delete_option_if( $option, $value );
+			return '';
 		}
 
-		if ( ! $expired ) {
-			// Another request stored or removed it since the read.
-			self::clear_option_cache( $option );
-			$value = get_option( $option, '' );
-			return is_string( $value ) ? $value : '';
+		if ( time() < max( (int) $meta['stored_at'], (int) ( $meta['last_used_at'] ?? 0 ) ) + self::UNUSED_TTL ) {
+			return $value;
+		}
+
+		// Deletes only the row judged, so a store or use since the read makes
+		// it miss, and only the request whose delete hit reports the expiry.
+		if ( ! self::delete_option_if( self::META_OPTIONS[ $option ], maybe_serialize( $meta ) ) ) {
+			return '';
 		}
 
 		if ( self::PUBLIC_KEY_OPTION === $option ) {
@@ -825,8 +784,8 @@ class Exporter {
 		self::record_event(
 			self::PUBLIC_KEY_OPTION === $option ? 'public_key_expired' : 'secret_expired',
 			array(
-				'key_id'       => self::credential_id( $option, $value ),
-				'stored_at'    => (int) ( $meta['stored_at'] ?? 0 ),
+				'key_id'       => $meta['key_id'],
+				'stored_at'    => (int) $meta['stored_at'],
 				'last_used_at' => (int) ( $meta['last_used_at'] ?? 0 ),
 			)
 		);

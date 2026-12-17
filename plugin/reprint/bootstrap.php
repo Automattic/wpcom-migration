@@ -51,6 +51,15 @@ add_action( 'rest_api_init', array( new REST_Controller(), 'register_routes' ) )
 register_activation_hook( $wpcom_migration_plugin_file, array( Exporter::class, 'discard_credentials' ) );
 register_deactivation_hook( $wpcom_migration_plugin_file, array( Exporter::class, 'discard_credentials' ) );
 
+// The metadata upgrade marker outlives a discard, so a discard can't grant
+// the upgrade's grace again. Only uninstalling clears it.
+add_action(
+	'uninstall_' . plugin_basename( $wpcom_migration_plugin_file ),
+	static function () {
+		delete_option( Exporter::META_UPGRADED_OPTION );
+	}
+);
+
 /**
  * Holds the screen so the connection bootstrap can attach its section.
  *
