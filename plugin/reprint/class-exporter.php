@@ -52,8 +52,9 @@ class Exporter {
 	/**
 	 * Option holding the public key's metadata: key_id, source ('api' when
 	 * WordPress.com installed it through the REST route, 'pasted' when an
-	 * administrator pasted it into wp-admin), user_id, stored_at and
-	 * last_used_at.
+	 * administrator pasted it into wp-admin), user_id, stored_at,
+	 * last_used_at, nonce (random per store) and blog_id (the WordPress.com
+	 * site it was installed for, or 0 when not given).
 	 *
 	 * @var string
 	 */
@@ -456,14 +457,15 @@ class Exporter {
 	 *
 	 * @param string $public_key The one-line public key.
 	 * @param string $source     'api' or 'pasted'. See PUBLIC_KEY_META_OPTION.
+	 * @param int    $blog_id    The WordPress.com site it is for, or 0.
 	 * @return bool Whether the key is now stored.
 	 */
-	public static function store_public_key( $public_key, $source = 'pasted' ) {
+	public static function store_public_key( $public_key, $source = 'pasted', $blog_id = 0 ) {
 		if ( ! is_string( $public_key ) || '' === $public_key ) {
 			return false;
 		}
 
-		if ( ! self::store_credential( self::PUBLIC_KEY_OPTION, $public_key, $source ) ) {
+		if ( ! self::store_credential( self::PUBLIC_KEY_OPTION, $public_key, $source, $blog_id ) ) {
 			return false;
 		}
 
@@ -479,15 +481,16 @@ class Exporter {
 	 * The metadata goes first, so until the credential lands the old one has
 	 * metadata that isn't its own and isn't live.
 	 *
-	 * @param string $option The credential's option.
-	 * @param string $value  The credential.
-	 * @param string $source 'api', 'pasted', or '' for unknown.
+	 * @param string $option  The credential's option.
+	 * @param string $value   The credential.
+	 * @param string $source  'api', 'pasted', or '' for unknown.
+	 * @param int    $blog_id The WordPress.com site a public key is for, or 0.
 	 * @return bool Whether the credential and its metadata are now stored.
 	 */
-	private static function store_credential( $option, $value, $source ) {
+	private static function store_credential( $option, $value, $source, $blog_id = 0 ) {
 		self::upgrade_meta();
 
-		return self::write_checked( self::META_OPTIONS[ $option ], self::new_meta( $option, $value, $source ) )
+		return self::write_checked( self::META_OPTIONS[ $option ], self::new_meta( $option, $value, $source, $blog_id ) )
 			&& self::write_checked( $option, $value );
 	}
 
@@ -546,19 +549,27 @@ class Exporter {
 	/**
 	 * Metadata for a credential stored now.
 	 *
-	 * @param string $option The credential's option.
-	 * @param string $value  The credential.
-	 * @param string $source 'api', 'pasted', or '' for unknown.
+	 * @param string $option  The credential's option.
+	 * @param string $value   The credential.
+	 * @param string $source  'api', 'pasted', or '' for unknown.
+	 * @param int    $blog_id The WordPress.com site a public key is for, or 0.
 	 * @return array
 	 */
-	private static function new_meta( $option, $value, $source ) {
-		return array(
+	private static function new_meta( $option, $value, $source, $blog_id = 0 ) {
+		$meta = array(
 			'key_id'       => self::credential_id( $option, $value ),
 			'source'       => $source,
 			'user_id'      => get_current_user_id(),
 			'stored_at'    => time(),
 			'last_used_at' => 0,
+			// Tells apart two stores of one value in the same second, so a
+			// conditional delete of the older can't hit the newer.
+			'nonce'        => wp_generate_password( 12, false ),
 		);
+		if ( self::PUBLIC_KEY_OPTION === $option ) {
+			$meta['blog_id'] = max( 0, (int) $blog_id );
+		}
+		return $meta;
 	}
 
 	/**
@@ -662,6 +673,72 @@ class Exporter {
 	private static function legacy_source() {
 		$source = get_option( self::PUBLIC_KEY_SOURCE_OPTION, '' );
 		return in_array( $source, array( 'api', 'pasted' ), true ) ? $source : '';
+	}
+
+	/**
+	 * Removes the stored public key once WordPress.com is done with it, if it
+	 * is the key given and was installed for the site given, by deleting its
+	 * metadata. A key installed without a site matches on the key alone. Any
+	 * secret stays.
+	 *
+	 * @param string $public_key The one-line public key.
+	 * @param int    $blog_id    The WordPress.com site it was installed for.
+	 * @return string '' when removed, or why not: 'no_key', 'key_mismatch',
+	 *                'blog_mismatch', or 'key_changed' when it changed under
+	 *                the delete.
+	 */
+	public static function remove_public_key( $public_key, $blog_id ) {
+		$stored = self::stored_public_key();
+		if ( '' === $stored ) {
+			return 'no_key';
+		}
+		if ( $stored !== $public_key ) {
+			return 'key_mismatch';
+		}
+
+		$meta = self::credential_meta( self::PUBLIC_KEY_OPTION, $stored );
+		if ( null === $meta ) {
+			return 'key_changed';
+		}
+
+		$key_blog_id = (int) ( $meta['blog_id'] ?? 0 );
+		if ( $key_blog_id > 0 && (int) $blog_id !== $key_blog_id ) {
+			return 'blog_mismatch';
+		}
+
+		// Deletes only the metadata, which decides whether the key is live,
+		// and only while it is the row read, as expiry does. The key's row
+		// stays, unread, until the next store overwrites it.
+		if ( ! self::delete_option_if( self::PUBLIC_KEY_META_OPTION, maybe_serialize( $meta ) ) ) {
+			// An export may have recorded a use since the read. Retry once if
+			// that is all that changed; a store since then leaves the key.
+			$now = self::credential_meta( self::PUBLIC_KEY_OPTION, $stored );
+			if ( null === $now || self::without_use( $now ) !== self::without_use( $meta )
+				|| ! self::delete_option_if( self::PUBLIC_KEY_META_OPTION, maybe_serialize( $now ) ) ) {
+				return 'key_changed';
+			}
+		}
+
+		self::record_event(
+			'public_key_removed',
+			array(
+				'user_id' => get_current_user_id(),
+				'key_id'  => $meta['key_id'],
+				'blog_id' => $key_blog_id,
+			)
+		);
+		return '';
+	}
+
+	/**
+	 * Metadata without its last use time, to compare two reads of it.
+	 *
+	 * @param array $meta The metadata.
+	 * @return array
+	 */
+	private static function without_use( array $meta ) {
+		unset( $meta['last_used_at'] );
+		return $meta;
 	}
 
 	/**

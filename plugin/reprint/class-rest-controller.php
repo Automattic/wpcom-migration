@@ -22,7 +22,8 @@ use WP_REST_Response;
 use WP_REST_Server;
 
 /**
- * POST wpcom-migration/v1/reprint/rotate-export-secret and install-public-key.
+ * POST wpcom-migration/v1/reprint/rotate-export-secret, install-public-key
+ * and remove-public-key.
  */
 class REST_Controller extends WP_REST_Controller {
 
@@ -71,10 +72,56 @@ class REST_Controller extends WP_REST_Controller {
 							'type'        => 'string',
 							'required'    => true,
 						),
+						// Optional: older WordPress.com sends only the key. Junk
+						// is stored as 0, since a failed install stops the
+						// migration.
+						'blog_id'    => array(
+							'description'       => __( 'The WordPress.com site the key is for.', 'wpcom-migration' ),
+							'type'              => 'integer',
+							'sanitize_callback' => array( self::class, 'sanitize_blog_id' ),
+						),
 					),
 				),
 			)
 		);
+
+		register_rest_route(
+			$this->namespace,
+			'/' . $this->rest_base . '/remove-public-key',
+			array(
+				array(
+					'methods'             => WP_REST_Server::CREATABLE,
+					'callback'            => array( $this, 'remove_public_key' ),
+					'permission_callback' => array( $this, 'permission_check' ),
+					'args'                => array(
+						'public_key' => array(
+							'description' => __( 'The public key to remove, as PEM or one line of base64.', 'wpcom-migration' ),
+							'type'        => 'string',
+							'required'    => true,
+						),
+						'blog_id'    => array(
+							'description' => __( 'The WordPress.com site the key was installed for.', 'wpcom-migration' ),
+							'type'        => 'integer',
+							'minimum'     => 1,
+							'required'    => true,
+						),
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * A blog_id as a positive integer, or 0 for anything else.
+	 *
+	 * @param mixed $value The value sent.
+	 * @return int
+	 */
+	public static function sanitize_blog_id( $value ) {
+		if ( is_int( $value ) || ( is_string( $value ) && ctype_digit( $value ) ) ) {
+			return max( 0, (int) $value );
+		}
+		return 0;
 	}
 
 	/**
@@ -133,9 +180,12 @@ class REST_Controller extends WP_REST_Controller {
 	 * Replaces the enrolled public key and returns its key id.
 	 *
 	 * Reprint checks and canonicalizes the key, so the id returned is the one
-	 * the client computes from its private key.
+	 * the client computes from its private key. Installing the stored key
+	 * again counts as a new install: it restarts the key's clock and takes
+	 * the request's blog_id, or none.
 	 *
-	 * @param WP_REST_Request $request The request, carrying public_key.
+	 * @param WP_REST_Request $request The request, carrying public_key and
+	 *                                 optionally blog_id.
 	 * @return WP_REST_Response|WP_Error The key id, or a 400, 500 or 501.
 	 */
 	public function install_public_key( WP_REST_Request $request ) {
@@ -157,7 +207,7 @@ class REST_Controller extends WP_REST_Controller {
 			);
 		}
 
-		if ( ! Exporter::store_public_key( $public_key, 'api' ) ) {
+		if ( ! Exporter::store_public_key( $public_key, 'api', (int) $request['blog_id'] ) ) {
 			return new WP_Error(
 				'wpcom_migration_public_key_not_stored',
 				__( 'Failed to persist the public key.', 'wpcom-migration' ),
@@ -179,6 +229,42 @@ class REST_Controller extends WP_REST_Controller {
 			array(
 				'key_id'     => $key_id,
 				'export_url' => $this->export_url(),
+			),
+			200
+		);
+	}
+
+	/**
+	 * Removes the stored public key once WordPress.com has finished with it.
+	 *
+	 * Removes it only if it is the key sent and, when it was installed with a
+	 * blog_id, for that site, so a late call can't remove a newer key. Leaves
+	 * any secret in place.
+	 *
+	 * @param WP_REST_Request $request The request, carrying public_key and blog_id.
+	 * @return WP_REST_Response|WP_Error {removed: true}, {removed: false,
+	 *                                   reason}, or a 400.
+	 */
+	public function remove_public_key( WP_REST_Request $request ) {
+		try {
+			$public_key = PublicKeyServer::assert_valid_public_key( (string) $request['public_key'] );
+		} catch ( InvalidArgumentException $exception ) {
+			return new WP_Error(
+				'wpcom_migration_invalid_public_key',
+				$exception->getMessage(),
+				array( 'status' => 400 )
+			);
+		}
+
+		$reason = Exporter::remove_public_key( $public_key, (int) $request['blog_id'] );
+		if ( '' === $reason ) {
+			return new WP_REST_Response( array( 'removed' => true ), 200 );
+		}
+
+		return new WP_REST_Response(
+			array(
+				'removed' => false,
+				'reason'  => $reason,
 			),
 			200
 		);

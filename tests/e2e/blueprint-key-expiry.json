@@ -77,6 +77,14 @@
 		{
 			"step": "runPHP",
 			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/key-expiry-steps.php'; wpcom_migration_e2e_key_expiry_step( 'discard-counts-credentials' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/key-expiry-steps.php'; wpcom_migration_e2e_key_expiry_step( 'install-blog-id' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/key-expiry-steps.php'; wpcom_migration_e2e_key_expiry_step( 'remove-public-key' );"
 		}
 	]
 }

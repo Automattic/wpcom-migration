@@ -263,6 +263,38 @@ function wpcom_migration_e2e_connection_step( $step ) {
 			}
 			break;
 
+		case 'rest-remove-public-key-signed':
+			// Signed as WordPress.com signs it: a blog token is refused, the
+			// user's token removes the key installed for that site.
+			$route      = '/wpcom-migration/v1/reprint/remove-public-key';
+			$public_key = wpcom_migration_e2e_public_key();
+			$body       = array(
+				'public_key' => $public_key,
+				'blog_id'    => 123456,
+			);
+			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_signed_rest_request( '/wpcom-migration/v1/reprint/install-public-key', WPCOM_MIGRATION_E2E_USER_TOKEN, 1, $body ), 200, $step );
+			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_signed_rest_request( $route, WPCOM_MIGRATION_E2E_BLOG_TOKEN, 0, $body ), 401, $step );
+			if ( get_option( Exporter::PUBLIC_KEY_OPTION ) !== $public_key ) {
+				throw new RuntimeException( "Step '$step': a refused remove must leave the key." );
+			}
+			$response = wpcom_migration_e2e_signed_rest_request( $route, WPCOM_MIGRATION_E2E_USER_TOKEN, 1, array_merge( $body, array( 'blog_id' => 999 ) ) );
+			wpcom_migration_e2e_expect_rest_status( $response, 200, $step );
+			if ( array(
+				'removed' => false,
+				'reason'  => 'blog_mismatch',
+			) !== $response->get_data() ) {
+				throw new RuntimeException( "Step '$step': another site's remove should answer blog_mismatch: " . wp_json_encode( $response->get_data() ) );
+			}
+			$response = wpcom_migration_e2e_signed_rest_request( $route, WPCOM_MIGRATION_E2E_USER_TOKEN, 1, $body );
+			wpcom_migration_e2e_expect_rest_status( $response, 200, $step );
+			if ( array( 'removed' => true ) !== $response->get_data() || Exporter::get_state()['has_public_key'] ) {
+				throw new RuntimeException( "Step '$step': the user's remove should remove the key: " . wp_json_encode( $response->get_data() ) );
+			}
+
+			// Leave a key for the steps after, as before.
+			wpcom_migration_e2e_expect_rest_status( wpcom_migration_e2e_signed_rest_request( '/wpcom-migration/v1/reprint/install-public-key', WPCOM_MIGRATION_E2E_USER_TOKEN, 1, array( 'public_key' => wpcom_migration_e2e_public_key() ) ), 200, $step );
+			break;
+
 		case 'disconnect-shared-connection':
 			// Jetpack also uses the connection, which disconnecting would
 			// leave, so the account line says it's shared and offers no
