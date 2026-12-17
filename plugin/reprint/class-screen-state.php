@@ -12,6 +12,7 @@ use Automattic\WPCOM_Migration\Connection;
 use Automattic\WPCOM_Migration\Continue_Url;
 use Automattic\WPCOM_Migration\Migration_Start;
 use Automattic\WPCOM_Migration\Migration_Status;
+use Automattic\WPCOM_Migration\Start_After_Connect;
 
 /**
  * The one place the screen is chosen. Settings_Page renders from it, and the
@@ -51,43 +52,49 @@ class Screen_State {
 	 */
 	public static function current( $with_connection = true ) {
 		$view = array(
-			'state'             => null,
-			'message'           => '',
-			'started'           => false,
-			'assisted'          => null,
-			'source_mismatch'   => false,
-			'steps'             => array(),
-			'step'              => 1,
-			'percent'           => null,
-			'poll_after'        => Migration_Status::RETRY_AFTER,
-			'screen'            => 'refused',
+			'state'               => null,
+			'message'             => '',
+			'started'             => false,
+			'assisted'            => null,
+			'source_mismatch'     => false,
+			'steps'               => array(),
+			'step'                => 1,
+			'percent'             => null,
+			'poll_after'          => Migration_Status::RETRY_AFTER,
+			'screen'              => 'refused',
 			// Whether WordPress.com's status was had; a poll without it keeps
 			// the screen it has.
-			'known'             => true,
-			'poll'              => false,
-			'can_start'         => false,
-			'can_retry'         => false,
-			'start_form'        => null,
-			'key'               => array(
+			'known'               => true,
+			'poll'                => false,
+			'can_start'           => false,
+			'can_retry'           => false,
+			'start_form'          => null,
+			// The connect screen's button reads "Connect and migrate".
+			'connect_start'       => false,
+			// Start at once: the user pressed "Connect and migrate" and has
+			// just come back connected. Only on the start screen, and only
+			// in the page load that consumed the request.
+			'start_after_connect' => false,
+			'key'                 => array(
 				'url'    => Key_Page::page_url(),
 				// '', add, manage or instead.
 				'button' => '',
 				'link'   => false,
 				'stored' => '' !== Key_Page::stored_key(),
 			),
-			'links'             => array(
+			'links'               => array(
 				'continue' => '',
 				'follow'   => '',
 				'preview'  => '',
 				'connect'  => '',
 				'site'     => '',
 			),
-			'error'             => '',
-			'findings'          => array(),
-			'connection_failed' => false,
-			'expires'           => '',
-			'domain'            => '',
-			'into_preview'      => false,
+			'error'               => '',
+			'findings'            => array(),
+			'connection_failed'   => false,
+			'expires'             => '',
+			'domain'              => '',
+			'into_preview'        => false,
 		);
 
 		if ( ! Access::can_migrate() ) {
@@ -294,8 +301,13 @@ class Screen_State {
 		}
 
 		if ( 'start' === $screen ) {
-			$view['can_start']  = true;
-			$view['start_form'] = self::start_form( 'start' );
+			$view['can_start']           = true;
+			$view['start_form']          = self::start_form( 'start' );
+			$view['start_after_connect'] = Start_After_Connect::is_due();
+		}
+
+		if ( 'connect' === $screen && $with_connection ) {
+			$view['connect_start'] = Migration_Start::may_offer_before_connecting();
 		}
 
 		return $view;

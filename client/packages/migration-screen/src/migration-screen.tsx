@@ -164,6 +164,16 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 		}
 	}, [] );
 
+	// Back from connecting with "Connect and migrate": start once, as the
+	// Migrate button would. The start route checks everything again.
+	const startedAfterConnect = useRef( false );
+	useEffect( () => {
+		if ( initial.start_after_connect === true && initial.screen === 'start' && ! startedAfterConnect.current ) {
+			startedAfterConnect.current = true;
+			void start( 'start' );
+		}
+	}, [ initial, start ] );
+
 	const onStart = useCallback( () => void start( 'start' ), [ start ] );
 	const onRetry = useCallback( () => void start( 'retry' ), [ start ] );
 

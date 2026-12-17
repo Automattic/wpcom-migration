@@ -24,6 +24,8 @@ export function screenData( overrides: Partial< ScreenData > = {} ): ScreenData 
 		can_start: false,
 		can_retry: false,
 		start_form: null,
+		connect_start: false,
+		start_after_connect: false,
 		key: { url: KEY_URL, button: '', link: false, stored: false },
 		links: { continue: '', follow: '', preview: '', connect: '', site: '' },
 		error: '',

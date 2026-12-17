@@ -13,6 +13,7 @@
 
 use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Connection;
+use Automattic\WPCOM_Migration\Start_After_Connect;
 use Automattic\WPCOM_Migration\Reprint\Access;
 use Automattic\WPCOM_Migration\Reprint\Exporter;
 use Automattic\WPCOM_Migration\Reprint\Key_Page;
@@ -63,6 +64,7 @@ const WPCOM_MIGRATION_E2E_MS_STEPS = array(
 	'shop-screens-super-admin-no-role',
 	'shop-screens-super-admin',
 	'shop-connect-enlists',
+	'shop-start-after-connect',
 	'shop-key-expiry',
 	'network-deactivation',
 );
@@ -448,6 +450,22 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			}
 			if ( ! Network_Sites::has_current() ) {
 				throw new RuntimeException( "Step '$step': connecting should put the shop on the list." );
+			}
+			break;
+
+		case 'shop-start-after-connect':
+			// "Connect and migrate" on the shop asks nothing of the main site.
+			wpcom_migration_e2e_expect_shop( $step );
+			wp_set_current_user( 1 );
+			Start_After_Connect::remember();
+			switch_to_blog( get_main_site_id() );
+			$main_due = Start_After_Connect::consume();
+			restore_current_blog();
+			if ( $main_due ) {
+				throw new RuntimeException( "Step '$step': the main site should have no request from the shop." );
+			}
+			if ( ! Start_After_Connect::consume() ) {
+				throw new RuntimeException( "Step '$step': the shop's request should stay until the shop consumes it." );
 			}
 			break;
 

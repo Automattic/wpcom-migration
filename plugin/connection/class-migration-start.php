@@ -312,16 +312,33 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether the start is on, the host verifies keys and certificates, and
-	 * the user is connected.
+	 * Whether a user who connects could be offered a start: may_offer()
+	 * without the connection. For the connect screen's "Connect and migrate".
+	 *
+	 * @return bool
+	 */
+	public static function may_offer_before_connecting() {
+		return self::host_verifies() && '' === Key_Page::stored_key();
+	}
+
+	/**
+	 * Whether host_verifies() and the user is connected.
 	 *
 	 * @return bool
 	 */
 	private static function host_allows() {
+		return self::host_verifies() && Connection::is_user_connected();
+	}
+
+	/**
+	 * Whether the start is on and the host verifies keys and certificates.
+	 *
+	 * @return bool
+	 */
+	private static function host_verifies() {
 		return self::is_enabled()
 			&& Utils::key_auth_required()
-			&& ! (int) \Jetpack_Options::get_option( 'fallback_no_verify_ssl_certs' )
-			&& Connection::is_user_connected();
+			&& ! (int) \Jetpack_Options::get_option( 'fallback_no_verify_ssl_certs' );
 	}
 
 	/**
