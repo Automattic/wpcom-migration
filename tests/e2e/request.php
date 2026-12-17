@@ -296,6 +296,44 @@ switch ( $wpcom_migration_scenario ) {
 		$response = wpcom_migration_e2e_request( $wpcom_migration_base_url . '/wp-json/wpcom-migration/v1/reprint/rotate-export-secret', array(), 'POST' );
 		wpcom_migration_e2e_expect_status( $response, 401 );
 		wpcom_migration_e2e_expect_rest_error( $response, 'rest_forbidden' );
+
+		// Signed JSON as WordPress.com sends it, with the user token the
+		// blueprint's last step planted: install for a site, then remove.
+		$install_url          = $wpcom_migration_base_url . '/wp-json/wpcom-migration/v1/reprint/install-public-key';
+		$remove_url           = $wpcom_migration_base_url . '/wp-json/wpcom-migration/v1/reprint/remove-public-key';
+		list( , $public_key ) = WordPress\Reprint\Server\PublicKeyClient::generate_keypair();
+		$fields               = array(
+			'public_key' => $public_key,
+			'blog_id'    => 123456,
+		);
+		$body                 = json_encode( $fields );
+		$other_site_body      = json_encode( array_merge( $fields, array( 'blog_id' => 999 ) ) );
+
+		$response = wpcom_migration_e2e_jetpack_signed_request( $install_url, $body );
+		wpcom_migration_e2e_expect_status( $response, 200 );
+		$json = wpcom_migration_e2e_expect_json( $response );
+		if ( ! isset( $json['key_id'] ) || WordPress\Reprint\Server\Utils::public_key_fingerprint( $public_key ) !== $json['key_id'] ) {
+			wpcom_migration_e2e_fail( 'Signed install returned an unexpected key_id: ' . $response['body'] );
+		}
+
+		// A body changed after signing fails the body hash.
+		$response = wpcom_migration_e2e_jetpack_signed_request( $remove_url, $body, $other_site_body );
+		wpcom_migration_e2e_expect_status( $response, 400 );
+		wpcom_migration_e2e_expect_rest_error( $response, 'rest_invalid_signature' );
+
+		// The blog_id was stored: another site's remove misses, this site's removes.
+		$expected_answers = array(
+			array( $other_site_body, '{"removed":false,"reason":"blog_mismatch"}' ),
+			array( $body, '{"removed":true}' ),
+			array( $body, '{"removed":false,"reason":"no_key"}' ),
+		);
+		foreach ( $expected_answers as list( $remove_body, $answer ) ) {
+			$response = wpcom_migration_e2e_jetpack_signed_request( $remove_url, $remove_body );
+			wpcom_migration_e2e_expect_status( $response, 200 );
+			if ( json_decode( $answer, true ) !== wpcom_migration_e2e_expect_json( $response ) ) {
+				wpcom_migration_e2e_fail( "Signed remove should answer $answer, got: " . $response['body'] );
+			}
+		}
 		break;
 
 	default:
@@ -365,6 +403,45 @@ function wpcom_migration_e2e_key_signed_headers( $client, $url ) {
 }
 
 /**
+ * POSTs a JSON body signed with the Jetpack user token connection-steps.php
+ * plants, as WordPress.com signs it: the token, timestamp, nonce and body
+ * hash go in the query, with an HMAC-SHA1 of them, the method, host, port,
+ * path and query.
+ *
+ * @param string      $url       REST route URL.
+ * @param string      $body      JSON body to sign.
+ * @param string|null $sent_body Body to send instead, to test tampering.
+ * @return array See wpcom_migration_e2e_request().
+ */
+function wpcom_migration_e2e_jetpack_signed_request( $url, $body, $sent_body = null ) {
+	// Matches WPCOM_MIGRATION_E2E_USER_TOKEN in connection-steps.php.
+	list( $token_key, $token_secret, $user_id ) = explode( '.', 'e2euserkey.e2eusersecret.1' );
+
+	$query = array(
+		'_for'      => 'jetpack',
+		'token'     => $token_key . ':1:' . $user_id,
+		'timestamp' => (string) time(),
+		'nonce'     => substr( bin2hex( random_bytes( 6 ) ), 0, 10 ),
+		'body-hash' => base64_encode( sha1( $body, true ) ),
+	);
+
+	// The site signs the Host header with the port PHP reports. Playground
+	// reports port 80 whatever it listens on, so the host carries the port.
+	$parts  = parse_url( $url );
+	$host   = strtolower( $parts['host'] ) . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' );
+	$pieces = array( $query['token'], $query['timestamp'], $query['nonce'], $query['body-hash'], 'POST', $host, 80, $parts['path'] );
+	$pairs  = array();
+	foreach ( $query as $name => $value ) {
+		$pairs[] = rawurlencode( $name ) . '=' . rawurlencode( $value );
+	}
+	sort( $pairs );
+
+	$query['signature'] = base64_encode( hash_hmac( 'sha1', implode( "\n", array_merge( $pieces, $pairs ) ) . "\n", $token_secret, true ) );
+
+	return wpcom_migration_e2e_request( $url . '?' . http_build_query( $query, '', '&', PHP_QUERY_RFC3986 ), array(), 'POST', $sent_body ?? $body );
+}
+
+/**
  * A basic-auth header line for an application password, as WordPress.com
  * sends it.
  *
@@ -392,10 +469,11 @@ function wpcom_migration_e2e_expect_rest_error( array $response, $code ) {
 /**
  * Sends a request.
  *
- * @param string     $url       Request URL.
- * @param string[]   $headers   Header lines.
- * @param string     $method    HTTP method.
- * @param array|null $json_body Body to send as JSON, or null for none.
+ * @param string            $url       Request URL.
+ * @param string[]          $headers   Header lines.
+ * @param string            $method    HTTP method.
+ * @param array|string|null $json_body Body to send as JSON, already encoded
+ *                                    when a string, or null for none.
  * @return array{status: int, headers: array<string, string>, body: string}
  */
 function wpcom_migration_e2e_request( $url, array $headers, $method = 'GET', $json_body = null ) {
@@ -406,7 +484,7 @@ function wpcom_migration_e2e_request( $url, array $headers, $method = 'GET', $js
 	);
 	if ( null !== $json_body ) {
 		$headers[]       = 'Content-Type: application/json';
-		$http['content'] = json_encode( $json_body );
+		$http['content'] = is_string( $json_body ) ? $json_body : json_encode( $json_body );
 	}
 	$http['header'] = implode( "\r\n", $headers );
 
