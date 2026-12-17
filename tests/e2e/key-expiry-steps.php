@@ -368,7 +368,7 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			break;
 
 		case 'legacy-secret':
-			// A secret stored before #47, with no metadata and no upgrade marker.
+			// An older secret, with no metadata and no upgrade marker.
 			Utils::override_key_auth_required_for_tests( false );
 			$secret = 'legacy-secret-0123456789abcdef0123456789abcdef';
 			if ( ! Exporter::store_secret( $secret ) ) {
@@ -377,7 +377,7 @@ function wpcom_migration_e2e_key_expiry_step( $step ) {
 			delete_option( Exporter::SECRET_META_OPTION );
 			delete_option( Exporter::META_UPGRADED_OPTION );
 			if ( Exporter::stored_secret() !== $secret ) {
-				throw new RuntimeException( "Step '$step': a secret from before #47 should be kept once." );
+				throw new RuntimeException( "Step '$step': an older secret should be kept once." );
 			}
 			wpcom_migration_e2e_expect_meta( Exporter::SECRET_OPTION, substr( hash( 'sha256', $secret ), 0, 16 ), '', 0, $step );
 

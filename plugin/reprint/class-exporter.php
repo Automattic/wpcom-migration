@@ -75,7 +75,7 @@ class Exporter {
 	const PUBLIC_KEY_EXPIRED_OPTION = 'wpcom_migration_reprint_public_key_expired_at';
 
 	/**
-	 * Option set once credentials stored before #47 have their metadata.
+	 * Option set once credentials stored without metadata have been given it.
 	 * After that, a credential without metadata of its own isn't live.
 	 *
 	 * @var string
@@ -520,7 +520,7 @@ class Exporter {
 	}
 
 	/**
-	 * Gives each credential stored before #47 metadata starting its clock
+	 * Gives each credential stored without metadata its own, starting its clock
 	 * now, so the upgrade doesn't cut off a running migration. Runs until the
 	 * marker is set, and is safe to run twice: it only adds missing rows.
 	 */
