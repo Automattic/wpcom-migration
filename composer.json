@@ -23,7 +23,6 @@
             "npm test --prefix client"
         ],
         "test:e2e": "tests/e2e/run.sh build/wpcom-migration",
-        "test:js": "node --test tests/js/*.test.js",
         "test:release": "tests/release/run.sh"
     }
 }

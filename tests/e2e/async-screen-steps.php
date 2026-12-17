@@ -1,8 +1,8 @@
 <?php
 /**
- * E2E steps for the browser-drawn screen (the wpcom_migration_async_screen
- * filter) and the start route, one step per runPHP call. Reuses the start
- * steps' helpers.
+ * E2E steps for the browser-drawn screen (on by default while the start is,
+ * with the wpcom_migration_async_screen filter to turn it off) and the start
+ * route, one step per runPHP call. Reuses the start steps' helpers.
  *
  * Order matters: failures run first, then the successful start, which
  * blocks every start after it. Lock steps clean up their lock, except the
@@ -26,6 +26,9 @@ require_once __DIR__ . '/start-steps.php';
 
 // Opening tag of the script's container.
 const WPCOM_MIGRATION_E2E_CONTAINER = '<div id="wpcom-migration-screen">';
+
+// The server's screen's line where the script would ask again.
+const WPCOM_MIGRATION_E2E_RELOAD = 'Reload this page to see the latest on your migration.';
 
 /**
  * Runs one step.
@@ -66,31 +69,26 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			break;
 
 		case 'off':
-			// Filter off by default: no container, script, preload or styles.
+			// Turned off by the filter: no container, script, preload or
+			// styles, and the server's screen asks nothing again by itself.
+			add_filter( 'wpcom_migration_async_screen', '__return_false' );
 			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
 			$html = wpcom_migration_e2e_render_start_screen();
 			wpcom_migration_e2e_expect_not_contains( $html, WPCOM_MIGRATION_E2E_CONTAINER, $step );
 			wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_PROGRESS, $step );
+			wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_RELOAD, $step );
 			wpcom_migration_e2e_enqueue_screen();
 			wpcom_migration_e2e_expect_not_drawn_in_browser( $step );
-			// The server's screen keeps the old script.
-			if ( ! wp_script_is( Migration_Status::SCRIPT_HANDLE, 'enqueued' ) ) {
-				throw new RuntimeException( "Step '$step': the server's screen should ask again with migration-status.js." );
-			}
-			wp_dequeue_script( Migration_Status::SCRIPT_HANDLE );
+			wpcom_migration_e2e_expect_no_scripts( $step );
 
-			// With the filter on, the container holds the identical screen,
-			// and the account stays outside it.
-			add_filter( 'wpcom_migration_async_screen', '__return_true' );
+			// By default, the container holds the identical screen, and the
+			// account stays outside it.
+			remove_all_filters( 'wpcom_migration_async_screen' );
 			$wrapped = wpcom_migration_e2e_render_start_screen();
 			wpcom_migration_e2e_expect_contains( $wrapped, WPCOM_MIGRATION_E2E_CONTAINER, $step );
 			$unwrapped = preg_replace( '#</div>(\s*<div class="wpcom-migration-account">)#', '$1', str_replace( WPCOM_MIGRATION_E2E_CONTAINER, '', $wrapped ), 1, $closed );
 			if ( 1 !== $closed || $html !== $unwrapped ) {
 				throw new RuntimeException( "Step '$step': the container should hold the server's screen as it is, before the account." );
-			}
-			// The script polls instead of migration-status.js.
-			if ( wp_script_is( Migration_Status::SCRIPT_HANDLE, 'enqueued' ) ) {
-				throw new RuntimeException( "Step '$step': migration-status.js should not load where the script draws the screen." );
 			}
 			break;
 
@@ -182,9 +180,12 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			}
 			break;
 
+		case 'off-start-screens':
+			wpcom_migration_e2e_expect_start_off_screens( $step );
+			break;
+
 		case 'off-not-loadable':
 			// Simulates WordPress before 6.6, which lacks react-jsx-runtime.
-			add_filter( 'wpcom_migration_async_screen', '__return_true' );
 			wp_deregister_script( 'react-jsx-runtime' );
 			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
 			$html = wpcom_migration_e2e_render_start_screen();
@@ -192,6 +193,7 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_PROGRESS, $step );
 			wpcom_migration_e2e_enqueue_screen();
 			wpcom_migration_e2e_expect_not_drawn_in_browser( $step );
+			wpcom_migration_e2e_expect_no_scripts( $step );
 			// Registered, but a dependency is missing.
 			if ( ! wp_script_is( Migration_Screen::SCRIPT_HANDLE, 'registered' ) || Migration_Screen::can_load() ) {
 				throw new RuntimeException( "Step '$step': the script should be registered, and refused for want of react-jsx-runtime." );
@@ -200,7 +202,6 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 
 		case 'off-not-connected':
 			// Unconnected users keep the server's connect screen.
-			add_filter( 'wpcom_migration_async_screen', '__return_true' );
 			wp_set_current_user( wpcom_migration_e2e_unconnected_admin() );
 			$html = wpcom_migration_e2e_render_start_screen();
 			wpcom_migration_e2e_expect_not_contains( $html, WPCOM_MIGRATION_E2E_CONTAINER, $step );
@@ -211,7 +212,6 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 		case 'off-editor':
 			// Users who may not migrate get no script or status.
 			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
-			add_filter( 'wpcom_migration_async_screen', '__return_true' );
 			wp_set_current_user( wpcom_migration_e2e_user( 'e2e-editor', 'editor' ) );
 			if ( Migration_Screen::is_active() ) {
 				throw new RuntimeException( "Step '$step': an editor should not get the screen's script." );
@@ -219,8 +219,8 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			break;
 
 		case 'on':
-			// Filter on: container, translations and preloaded status.
-			add_filter( 'wpcom_migration_async_screen', '__return_true' );
+			// By default, with the start on and the user connected: the
+			// container, translations and preloaded status.
 			wpcom_migration_e2e_status(
 				array(
 					'state'    => 'running',
@@ -263,9 +263,7 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			wpcom_migration_e2e_expect_contains( $preload, '"state":"running"', $step );
 			wpcom_migration_e2e_expect_contains( $preload, '"percent":42', $step );
 			wpcom_migration_e2e_expect_contains( $preload, '"screen":"progress"', $step );
-			if ( wp_script_is( Migration_Status::SCRIPT_HANDLE, 'enqueued' ) ) {
-				throw new RuntimeException( "Step '$step': migration-status.js should not load where the script draws the screen." );
-			}
+			wpcom_migration_e2e_expect_equals( array( Migration_Screen::SCRIPT_HANDLE ), wpcom_migration_e2e_plugin_scripts(), $step );
 			break;
 
 		case 'route-disabled':
@@ -526,6 +524,120 @@ function wpcom_migration_e2e_expect_not_drawn_in_browser( $step ) {
 	}
 	$after = implode( "\n", (array) wp_scripts()->get_data( 'wp-api-fetch', 'after' ) );
 	wpcom_migration_e2e_expect_not_contains( $after, 'createPreloadingMiddleware', $step );
+}
+
+/**
+ * The plugin's enqueued scripts: those with the plugin's handle prefix or
+ * served from the plugin.
+ *
+ * @return string[] Handles.
+ */
+function wpcom_migration_e2e_plugin_scripts() {
+	$handles = array();
+	foreach ( wp_scripts()->queue as $handle ) {
+		$script = wp_scripts()->query( $handle, 'registered' );
+		if ( 0 === strpos( $handle, 'wpcom-migration' ) || ( $script && false !== strpos( (string) $script->src, '/wpcom-migration/' ) ) ) {
+			$handles[] = $handle;
+		}
+	}
+	return array_values( $handles );
+}
+
+/**
+ * Fails if the plugin enqueued any script: the server's screen asks nothing
+ * again by itself.
+ *
+ * @param string $step Step name, for the message.
+ * @throws RuntimeException When it did.
+ */
+function wpcom_migration_e2e_expect_no_scripts( $step ) {
+	$handles = wpcom_migration_e2e_plugin_scripts();
+	if ( array() !== $handles ) {
+		throw new RuntimeException( "Step '$step': the server's screen should enqueue no script, got " . implode( ', ', $handles ) );
+	}
+}
+
+/**
+ * Starts the script and style queues afresh.
+ */
+function wpcom_migration_e2e_reset_scripts() {
+	$GLOBALS['wp_scripts'] = null;
+	$GLOBALS['wp_styles']  = null;
+}
+
+/**
+ * Checks the screens shown while the start is off: the server's, with its
+ * styles and no script, the same whether or not the filter is set, and with
+ * no line to reload.
+ *
+ * @param string $step Step name, for the message.
+ * @throws RuntimeException When one differs.
+ */
+function wpcom_migration_e2e_expect_start_off_screens( $step ) {
+	$cases = array(
+		'set_up'    => array( '__return_null', 'set up your new site on WordPress.com first' ),
+		'continue'  => array(
+			static function () {
+				Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
+			},
+			'Your site is ready to migrate.',
+		),
+		// No status is asked for while the start is off.
+		'running'   => array(
+			static function () {
+				wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			},
+			'set up your new site on WordPress.com first',
+		),
+		'connect'   => array(
+			static function () {
+				wp_set_current_user( wpcom_migration_e2e_unconnected_admin() );
+			},
+			'Connect this site to your WordPress.com account',
+		),
+		'key_added' => array(
+			static function () {
+				wp_set_current_user( wpcom_migration_e2e_unconnected_admin() );
+				Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
+			},
+			'Migration key added.',
+		),
+	);
+	$styles = array( 'wpcom-migration-variables', 'wpcom-migration-fonts', Settings_Page::STYLE_HANDLE );
+
+	foreach ( $cases as $name => $case ) {
+		$pages = array();
+		foreach ( array( null, '__return_true', '__return_false' ) as $filter ) {
+			wp_set_current_user( 1 );
+			Exporter::discard_credentials();
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_status( null );
+			remove_all_filters( 'wpcom_migration_async_screen' );
+			if ( null !== $filter ) {
+				add_filter( 'wpcom_migration_async_screen', $filter );
+			}
+			call_user_func( $case[0] );
+			wpcom_migration_e2e_reset_scripts();
+
+			$html = wpcom_migration_e2e_render_connect_page();
+			wpcom_migration_e2e_expect_contains( $html, $case[1], "$step: $name" );
+			wpcom_migration_e2e_expect_not_contains( $html, WPCOM_MIGRATION_E2E_CONTAINER, "$step: $name" );
+			wpcom_migration_e2e_expect_not_contains( $html, WPCOM_MIGRATION_E2E_RELOAD, "$step: $name" );
+			wpcom_migration_e2e_enqueue_screen();
+			wpcom_migration_e2e_expect_equals( array(), array_values( wp_scripts()->queue ), "$step: $name" );
+			wpcom_migration_e2e_expect_equals( $styles, array_values( wp_styles()->queue ), "$step: $name" );
+			$pages[] = $html;
+		}
+		if ( 1 !== count( array_unique( $pages ) ) ) {
+			throw new RuntimeException( "Step '$step': $name should render the same whatever the filter says." );
+		}
+	}
+
+	remove_all_filters( 'wpcom_migration_async_screen' );
+	wp_set_current_user( 1 );
+	Exporter::discard_credentials();
+	wpcom_migration_e2e_destination( null );
+	wpcom_migration_e2e_status( null );
 }
 
 /**
@@ -836,17 +948,22 @@ function wpcom_migration_e2e_expect_screens( $step ) {
 		wpcom_migration_e2e_destination( null );
 		wpcom_migration_e2e_status( null );
 		call_user_func( $case[0] );
+		// The server's screen, as without the script.
 		remove_all_filters( 'wpcom_migration_async_screen' );
-		wp_dequeue_script( Migration_Status::SCRIPT_HANDLE );
+		add_filter( 'wpcom_migration_async_screen', '__return_false' );
+		wpcom_migration_e2e_reset_scripts();
 
 		$html = wpcom_migration_e2e_render_start_screen();
 		wpcom_migration_e2e_expect_contains( $html, $case[1], "$step: $screen" );
+		wpcom_migration_e2e_enqueue_screen();
+		wpcom_migration_e2e_expect_no_scripts( "$step: $screen" );
 
 		$view = Migration_Status::rest_status()->get_data();
 		wpcom_migration_e2e_expect_equals( $screen, $view['screen'], "$step: $screen" );
 		wpcom_migration_e2e_expect_equals( in_array( $screen, Screen_State::POLLING, true ), $view['poll'], "$step: $screen" );
-		// The server's screen asks again exactly where the view says to.
-		wpcom_migration_e2e_expect_equals( $view['poll'], wp_script_is( Migration_Status::SCRIPT_HANDLE, 'enqueued' ), "$step: $screen" );
+		// It says to reload exactly where the script would ask again.
+		$reload = false !== strpos( $html, WPCOM_MIGRATION_E2E_RELOAD );
+		wpcom_migration_e2e_expect_equals( $view['poll'], $reload, "$step: $screen" );
 		wpcom_migration_e2e_expect_equals( true, $view['known'], "$step: $screen" );
 		foreach ( $view['links'] as $url ) {
 			if ( '' !== $url && ! Migration_Status::is_wordpress_com_url( $url ) ) {
@@ -858,16 +975,16 @@ function wpcom_migration_e2e_expect_screens( $step ) {
 			continue;
 		}
 
-		// Where the script draws it: the container, and no old script.
-		wp_dequeue_script( Migration_Status::SCRIPT_HANDLE );
-		add_filter( 'wpcom_migration_async_screen', '__return_true' );
+		// By default the script draws it: the container, and only its script.
+		remove_all_filters( 'wpcom_migration_async_screen' );
+		wpcom_migration_e2e_reset_scripts();
 		$html = wpcom_migration_e2e_render_start_screen();
 		wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_CONTAINER, "$step: $screen" );
 		wpcom_migration_e2e_expect_contains( $html, $case[1], "$step: $screen" );
-		if ( wp_script_is( Migration_Status::SCRIPT_HANDLE, 'enqueued' ) ) {
-			throw new RuntimeException( "Step '$step': $screen should not load migration-status.js where the script draws it." );
-		}
+		wpcom_migration_e2e_enqueue_screen();
+		wpcom_migration_e2e_expect_equals( array( Migration_Screen::SCRIPT_HANDLE ), wpcom_migration_e2e_plugin_scripts(), "$step: $screen" );
 	}
+	remove_all_filters( 'wpcom_migration_async_screen' );
 
 	wp_set_current_user( 1 );
 	Migration_Start::forget();

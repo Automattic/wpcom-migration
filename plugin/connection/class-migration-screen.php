@@ -80,10 +80,10 @@ class Migration_Screen {
 	}
 
 	/**
-	 * Whether the script draws the screen: the start and the filter are on,
-	 * WordPress can load the script, and the user may migrate and is
-	 * connected. Unconnected users keep the server's screen for now, since
-	 * the script has no connect screens yet.
+	 * Whether the script draws the screen: the start is on, the filter hasn't
+	 * turned it off, WordPress can load the script, and the user may migrate
+	 * and is connected. Unconnected users keep the server's screen for now,
+	 * since the script has no connect screens yet.
 	 *
 	 * @return bool
 	 */
@@ -94,11 +94,12 @@ class Migration_Screen {
 
 		/**
 		 * Filters whether the browser draws the migration screen while the
-		 * start is on. Where the script can't load, the server draws it.
+		 * start is on. Return false to keep the server's screen. Where the
+		 * script can't load, the server draws it.
 		 *
-		 * @param bool $active Default false.
+		 * @param bool $active Default true.
 		 */
-		return (bool) apply_filters( 'wpcom_migration_async_screen', false ) && self::can_load();
+		return (bool) apply_filters( 'wpcom_migration_async_screen', true ) && self::can_load();
 	}
 
 	/**
