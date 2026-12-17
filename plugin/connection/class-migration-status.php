@@ -8,7 +8,6 @@
 namespace Automattic\WPCOM_Migration;
 
 use Automattic\Jetpack\Connection\Client;
-use Automattic\WPCOM_Migration\Reprint\REST_Controller;
 use Automattic\WPCOM_Migration\Reprint\Screen_State;
 use WP_REST_Response;
 use WP_REST_Server;
@@ -86,8 +85,7 @@ class Migration_Status {
 
 	/**
 	 * Transient name, before the user ID, holding { status }: the trimmed
-	 * answer. Versions from before #40 also kept null, for a failed fetch;
-	 * that is now asked again.
+	 * answer.
 	 *
 	 * @var string
 	 */
@@ -201,7 +199,8 @@ class Migration_Status {
 				array(
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => array( __CLASS__, 'rest_status' ),
-					'permission_callback' => array( new REST_Controller(), 'permission_check' ),
+					// Only the screen's script asks: the cookie and nonce alone.
+					'permission_callback' => array( Migration_Start_Route::class, 'permission_check' ),
 				),
 			)
 		);
@@ -224,7 +223,6 @@ class Migration_Status {
 	 * message, progress, error, findings, connection_failed, manage_url,
 	 * blog_id, preview, domain, poll_after }, or null when unknown or not
 	 * asked for. Asked only while the start is on and the user is connected.
-	 * A status stored before #43 has no assisted key; see is_assisted().
 	 *
 	 * @return array|null
 	 */
@@ -266,7 +264,7 @@ class Migration_Status {
 	 * @return bool
 	 */
 	public static function is_assisted( array $status ) {
-		return true === ( $status['assisted'] ?? false ) && in_array( $status['state'], self::ASSISTED_STATES, true );
+		return $status['assisted'] && in_array( $status['state'], self::ASSISTED_STATES, true );
 	}
 
 	/**
@@ -346,8 +344,7 @@ class Migration_Status {
 	 * @return array
 	 */
 	public static function progress( $status ) {
-		// A status kept before progress was kept has none.
-		$progress = null === $status ? null : ( $status['progress'] ?? null );
+		$progress = null === $status ? null : $status['progress'];
 		$percent  = null === $progress ? null : $progress['percent'];
 
 		if ( null !== $progress && null !== $progress['steps'] ) {
@@ -610,9 +607,6 @@ class Migration_Status {
 	 * or isn't valid UTF-8. Tags are stripped, but characters such as < and &
 	 * are kept as they are, not as entities: the screen escapes the text
 	 * where it prints it, and the script puts it in as text.
-	 *
-	 * Answers kept by #37 and #38 hold entities, such as &lt;, which the script
-	 * shows as written until they run out.
 	 *
 	 * @param mixed    $fields An array of fields, or anything else.
 	 * @param string   $key    The field.

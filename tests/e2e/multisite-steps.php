@@ -13,6 +13,7 @@
 
 use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Connection;
+use Automattic\WPCOM_Migration\Migration_Start;
 use Automattic\WPCOM_Migration\Start_After_Connect;
 use Automattic\WPCOM_Migration\Reprint\Access;
 use Automattic\WPCOM_Migration\Reprint\Exporter;
@@ -515,6 +516,14 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			}
 			restore_current_blog();
 
+			// Both sites have a start and a spent retry to forget.
+			foreach ( array( get_main_site_id(), $shop_id ) as $site_id ) {
+				switch_to_blog( $site_id );
+				update_option( Migration_Start::STARTED_OPTION, array( 'started_at' => time() ), false );
+				update_option( Migration_Start::RETRY_SPENT_OPTION, 778, false );
+				restore_current_blog();
+			}
+
 			// WordPress.com is unreachable; skip the deregister call.
 			add_filter( 'jetpack_connection_disconnect_site_wpcom', '__return_false' );
 			deactivate_plugins( WPCOM_MIGRATION_E2E_PLUGIN, false, true );
@@ -534,7 +543,7 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 				$left = array();
 				// The upgrade marker stays until uninstall.
 				$options = array_diff( Exporter::GUARDED_OPTIONS, array( Exporter::META_UPGRADED_OPTION ) );
-				foreach ( array_merge( $options, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION ) ) as $option ) {
+				foreach ( array_merge( $options, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION, Migration_Start::STARTED_OPTION, Migration_Start::RETRY_SPENT_OPTION ) ) as $option ) {
 					if ( false !== get_option( $option ) ) {
 						$left[] = $option;
 					}

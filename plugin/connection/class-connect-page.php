@@ -205,8 +205,8 @@ class Connect_Page {
 	 * Sends a user who has just connected on to their destination site on
 	 * WordPress.com, when WordPress.com matched one. Otherwise the screen
 	 * renders as usual, and starts the migration if they pressed "Connect and
-	 * migrate" and it offers a start. This asks WordPress.com afresh, as
-	 * every load does.
+	 * migrate" and it offers a start. Connecting forgets the stored
+	 * destination, so this asks WordPress.com afresh.
 	 */
 	public function handle_return() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- WordPress.com builds this URL; the handler only reads and redirects.

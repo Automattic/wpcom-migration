@@ -467,9 +467,8 @@ class Migration_Start {
 			);
 		}
 
-		// Ask WordPress.com afresh: the stored status may be a minute old, and
-		// the user may have set up a site there since. Where the migration
-		// goes isn't stored; forgetting it drops this request's answer.
+		// Ask WordPress.com afresh: the stored status and destination may be
+		// a minute old, and the user may have set up a site there since.
 		// can_start() asks for the status first, and where the migration goes
 		// only when the status reports none, so a slow or failed status
 		// doesn't add a second wait.

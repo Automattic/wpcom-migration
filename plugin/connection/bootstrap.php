@@ -49,11 +49,10 @@ Migration_Status::init();
 Migration_Start_Route::init();
 
 // Leaving the plugin leaves the connection, and forgets every user's stored
-// status and any destinations earlier versions stored. Not
+// destination and status and any start, on each site it leaves. Not
 // register_deactivation_hook(): on a network this reads the list of sites, so
 // it runs at priority 5, before the exporter's hook at 10 empties the list.
 add_action( 'deactivate_' . plugin_basename( $wpcom_migration_plugin_file ), array( Connection::class, 'leave' ), 5 );
-add_action( 'deactivate_' . plugin_basename( $wpcom_migration_plugin_file ), array( Migration_Start::class, 'forget_all' ) );
 
 if ( is_admin() ) {
 	$wpcom_migration_settings_page = wpcom_migration_settings_page();

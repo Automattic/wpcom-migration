@@ -743,43 +743,6 @@ function wpcom_migration_e2e_expect_equals( $expected, $actual, $step ) {
 }
 
 /**
- * Makes a logged-in cookie with a new session, as logging in does.
- *
- * @param int $user_id The user.
- * @return string
- */
-function wpcom_migration_e2e_logged_in_cookie( $user_id ) {
-	$expiration = time() + HOUR_IN_SECONDS;
-	$token      = WP_Session_Tokens::get_instance( $user_id )->create( $expiration );
-	return wp_generate_auth_cookie( $user_id, $expiration, 'logged_in', $token );
-}
-
-/**
- * Authenticates as the administrator with an application password, as core
- * does for Basic auth.
- *
- * @throws RuntimeException When core doesn't take it.
- */
-function wpcom_migration_e2e_authenticate_with_app_password() {
-	add_filter( 'wp_is_application_passwords_available', '__return_true' );
-	add_filter( 'application_password_is_api_request', '__return_true' );
-
-	$created = WP_Application_Passwords::create_new_application_password( 1, array( 'name' => 'e2e-async-screen' ) );
-	if ( is_wp_error( $created ) ) {
-		throw new RuntimeException( 'Could not create the application password: ' . $created->get_error_message() );
-	}
-
-	$_SERVER['PHP_AUTH_USER'] = get_userdata( 1 )->user_login;
-	$_SERVER['PHP_AUTH_PW']   = $created[0];
-	wp_set_current_user( 0 );
-	$user_id = wp_validate_application_password( false );
-	if ( 1 !== $user_id || null === rest_get_authenticated_app_password() ) {
-		throw new RuntimeException( 'The application password should authenticate the administrator.' );
-	}
-	wp_set_current_user( $user_id );
-}
-
-/**
  * The start route's actions for a notice with the key link.
  *
  * @return array

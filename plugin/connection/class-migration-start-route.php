@@ -59,10 +59,11 @@ class Migration_Start_Route {
 	 * Allows only a user who may migrate, authenticated by the logged-in
 	 * cookie and sending the REST nonce, as the form handler requires.
 	 *
-	 * The screen is the only caller, so signed WordPress.com requests,
-	 * application passwords and any other auth that sets the user without
-	 * the cookie are refused. The cookie must name the current user; with
-	 * the nonce, that is core's cookie authentication.
+	 * The status route uses it too. The screen is the only caller of either,
+	 * so signed WordPress.com requests, application passwords and any other
+	 * auth that sets the user without the cookie are refused. The cookie must
+	 * name the current user; with the nonce, that is core's cookie
+	 * authentication.
 	 *
 	 * @return bool
 	 */

@@ -14,21 +14,20 @@ use Automattic\Jetpack\Connection\Client;
  * points the screen's button there.
  *
  * Fetches { matched, url } signed with the current user's token, since the
- * answer is theirs: it searches their sites. Asks on every page load, at most
- * once per request, and stores nothing, so a site set up on WordPress.com, or
- * WordPress.com answering again after a failure, shows on the next load. A
- * failed fetch leaves the button the default link. Only an answer of no match
- * counts as unmatched, so a failed fetch doesn't send anyone to start over.
- * Without a connected user nothing is asked: the screen only links to
- * WordPress.com for a connected user. On a network, each site asks for
- * itself, with its own URL.
+ * answer is theirs: it searches their sites. Takes only a WordPress.com
+ * URL. Keeps the answer in a transient per user, briefly, so a slow
+ * WordPress.com doesn't hold up every load of the screen, and a failed fetch
+ * a little longer. A failed fetch leaves the button the default link. Only an
+ * answer of no match counts as unmatched, so a failed fetch doesn't send
+ * anyone to start over. Without a connected user nothing is asked: the
+ * screen only links to WordPress.com for a connected user. On a network, each
+ * site asks for itself, with its own URL.
  */
 class Continue_Url {
 
 	/**
-	 * Transient name, before the user ID, in which earlier versions kept each
-	 * user's answer. Nothing writes it now; forget() and forget_all() delete
-	 * what is left.
+	 * Transient name, before the user ID, holding { destination }, plus
+	 * { unmatched } after an answer of no match.
 	 *
 	 * @var string
 	 */
@@ -43,13 +42,52 @@ class Continue_Url {
 	const LEGACY_OPTION = 'wpcom_migration_continue_url';
 
 	/**
-	 * Seconds the request may take. Every load of the screen waits for it, but
-	 * a slow WordPress.com answering is better than none: without an answer
-	 * the screen can't offer the start.
+	 * Seconds the request may take while the start is off. Only the button's
+	 * link waits on it, so a slow WordPress.com shouldn't hold up the screen.
 	 *
 	 * @var int
 	 */
-	const TIMEOUT = 10;
+	const TIMEOUT = 2;
+
+	/**
+	 * Seconds the request may take while the start is on. A slow answer is
+	 * better than none: without one the screen can't offer the start.
+	 *
+	 * @var int
+	 */
+	const START_TIMEOUT = 10;
+
+	/**
+	 * Seconds a matched site is kept. Short, so the screen stays close to
+	 * WordPress.com's answer; every action asks again first anyway.
+	 *
+	 * @var int
+	 */
+	const MATCHED_TTL = MINUTE_IN_SECONDS;
+
+	/**
+	 * Seconds an answer of no match is kept. Shorter still, so a site set up
+	 * on WordPress.com shows here soon; every action asks again first anyway.
+	 *
+	 * @var int
+	 */
+	const UNMATCHED_TTL = 15;
+
+	/**
+	 * Seconds a failed fetch is kept while the start is off, so a WordPress.com
+	 * that can't answer doesn't hold up every load.
+	 *
+	 * @var int
+	 */
+	const RETRY_AFTER = 5 * MINUTE_IN_SECONDS;
+
+	/**
+	 * Seconds a failed fetch is kept while the start is on. Short, so one
+	 * failure doesn't hide the start for long.
+	 *
+	 * @var int
+	 */
+	const START_RETRY_AFTER = 30;
 
 	/**
 	 * The destination for this request: a URL, null when there is none, or
@@ -104,9 +142,8 @@ class Continue_Url {
 	}
 
 	/**
-	 * Forgets this request's answer, so the next check asks again, and
-	 * deletes what earlier versions stored for the current user. Runs when
-	 * they authorize the connection or disconnect it, and around a start.
+	 * Forgets the current user's answer, so the next check asks again. Runs
+	 * when they authorize the connection or disconnect it, and around a start.
 	 */
 	public static function forget() {
 		self::$destination = false;
@@ -115,10 +152,10 @@ class Continue_Url {
 	}
 
 	/**
-	 * Deletes every user's answer that earlier versions stored, and the
-	 * legacy site-wide one. Runs on deactivation, which removing the plugin
-	 * always comes after. With a persistent object cache the transients aren't
-	 * in the database; they run out with their ttl.
+	 * Deletes every user's stored answer, and the legacy site-wide one. Runs
+	 * on deactivation, which removing the plugin always comes after. With a
+	 * persistent object cache the transients aren't in the database; they run
+	 * out with their ttl.
 	 */
 	public static function forget_all() {
 		global $wpdb;
@@ -147,15 +184,32 @@ class Continue_Url {
 	}
 
 	/**
-	 * The fetched destination, noting whether WordPress.com answered that
-	 * there is none.
+	 * The stored destination while it is fresh, else a fetched one, noting
+	 * whether WordPress.com answered that there is none.
 	 *
 	 * @return string|null
 	 */
 	private static function lookup() {
+		$stored = get_transient( self::transient() );
+		if ( is_array( $stored ) && array_key_exists( 'destination', $stored ) ) {
+			$destination     = is_string( $stored['destination'] ) && Migration_Status::is_wordpress_com_url( $stored['destination'] ) ? $stored['destination'] : null;
+			self::$unmatched = null === $destination && ! empty( $stored['unmatched'] );
+			return $destination;
+		}
+
 		$answer          = self::fetch();
 		$destination     = null === $answer ? null : $answer['destination'];
 		self::$unmatched = null !== $answer && null === $destination;
+
+		$value = array( 'destination' => $destination );
+		if ( self::$unmatched ) {
+			$value['unmatched'] = true;
+			$ttl                = self::UNMATCHED_TTL;
+		} else {
+			$retry_after = Migration_Start::is_enabled() ? self::START_RETRY_AFTER : self::RETRY_AFTER;
+			$ttl         = null === $destination ? $retry_after : self::MATCHED_TTL;
+		}
+		set_transient( self::transient(), $value, $ttl );
 
 		return $destination;
 	}
@@ -170,11 +224,13 @@ class Continue_Url {
 		$path = add_query_arg( 'source_url', rawurlencode( home_url() ), '/migration-plugin/destination' );
 		$args = array(
 			'method'      => 'GET',
-			'timeout'     => self::TIMEOUT,
+			'timeout'     => Migration_Start::is_enabled() ? self::START_TIMEOUT : self::TIMEOUT,
 			// Each hop gets its own timeout; the endpoint never redirects.
 			'redirection' => 0,
 		);
 
+		// Certificate checks follow the connection's setting, unlike the start:
+		// the host check on the URL keeps the link on WordPress.com anyway.
 		$response = Client::wpcom_json_api_request_as_user( $path, '2', $args, null, 'wpcom' );
 
 		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
@@ -188,7 +244,8 @@ class Continue_Url {
 
 		$destination = null;
 		if ( $body['matched'] ) {
-			if ( ! isset( $body['url'] ) || ! is_string( $body['url'] ) || '' === $body['url'] ) {
+			// The screen links to it and the connect return redirects to it.
+			if ( ! isset( $body['url'] ) || ! is_string( $body['url'] ) || ! Migration_Status::is_wordpress_com_url( $body['url'] ) ) {
 				return null;
 			}
 			$destination = $body['url'];
