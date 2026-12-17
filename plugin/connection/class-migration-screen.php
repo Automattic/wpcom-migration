@@ -49,16 +49,8 @@ class Migration_Screen {
 	const REGISTER_FUNCTION = 'wpcom_migration_register_package_scripts';
 
 	/**
-	 * Oldest supported WordPress: 6.6 is the first to register
-	 * react-jsx-runtime. Older versions never load the generated code.
-	 *
-	 * @var string
-	 */
-	const MIN_WP_VERSION = '6.6';
-
-	/**
 	 * Loads the generated registration and registers the script, when the
-	 * start is on, the build exists and WordPress is new enough.
+	 * start is on and the build exists.
 	 *
 	 * Lazy rather than at plugin load: the start's filter may be added later
 	 * by a theme or another plugin, and other requests shouldn't pay for it.
@@ -66,7 +58,7 @@ class Migration_Screen {
 	 * @return bool Whether the script is registered.
 	 */
 	private static function register() {
-		if ( ! Migration_Start::is_enabled() || ! self::is_wp_supported() ) {
+		if ( ! Migration_Start::is_enabled() ) {
 			return false;
 		}
 
@@ -85,15 +77,6 @@ class Migration_Screen {
 		}
 
 		return (bool) $scripts->query( self::SCRIPT_HANDLE, 'registered' );
-	}
-
-	/**
-	 * Whether WordPress is MIN_WP_VERSION or newer.
-	 *
-	 * @return bool
-	 */
-	private static function is_wp_supported() {
-		return function_exists( 'is_wp_version_compatible' ) && is_wp_version_compatible( self::MIN_WP_VERSION );
 	}
 
 	/**
