@@ -42,36 +42,52 @@ class Continue_Url {
 	const LEGACY_OPTION = 'wpcom_migration_continue_url';
 
 	/**
-	 * Seconds the request may take. A load of the screen with no stored
-	 * answer waits for it, but a slow WordPress.com answering is better than
-	 * none: without an answer the screen can't offer the start.
+	 * Seconds the request may take while the start is off. Only the button's
+	 * link waits on it, so a slow WordPress.com shouldn't hold up the screen.
 	 *
 	 * @var int
 	 */
-	const TIMEOUT = 10;
+	const TIMEOUT = 2;
 
 	/**
-	 * Seconds a matched site is kept: as long as WordPress.com keeps its own.
+	 * Seconds the request may take while the start is on. A slow answer is
+	 * better than none: without one the screen can't offer the start.
+	 *
+	 * @var int
+	 */
+	const START_TIMEOUT = 10;
+
+	/**
+	 * Seconds a matched site is kept. Short, so the screen stays close to
+	 * WordPress.com's answer; every action asks again first anyway.
 	 *
 	 * @var int
 	 */
 	const MATCHED_TTL = MINUTE_IN_SECONDS;
 
 	/**
-	 * Seconds an answer of no match is kept: as long as WordPress.com keeps
-	 * its own, so a site set up there shows here soon.
+	 * Seconds an answer of no match is kept. Shorter still, so a site set up
+	 * on WordPress.com shows here soon; every action asks again first anyway.
 	 *
 	 * @var int
 	 */
 	const UNMATCHED_TTL = 15;
 
 	/**
-	 * Seconds a failed fetch is kept, so a WordPress.com that can't answer
-	 * doesn't hold up every load.
+	 * Seconds a failed fetch is kept while the start is off, so a WordPress.com
+	 * that can't answer doesn't hold up every load.
 	 *
 	 * @var int
 	 */
-	const RETRY_AFTER = 2 * MINUTE_IN_SECONDS;
+	const RETRY_AFTER = 5 * MINUTE_IN_SECONDS;
+
+	/**
+	 * Seconds a failed fetch is kept while the start is on. Short, so one
+	 * failure doesn't hide the start for long.
+	 *
+	 * @var int
+	 */
+	const START_RETRY_AFTER = 30;
 
 	/**
 	 * The destination for this request: a URL, null when there is none, or
@@ -190,7 +206,8 @@ class Continue_Url {
 			$value['unmatched'] = true;
 			$ttl                = self::UNMATCHED_TTL;
 		} else {
-			$ttl = null === $destination ? self::RETRY_AFTER : self::MATCHED_TTL;
+			$retry_after = Migration_Start::is_enabled() ? self::START_RETRY_AFTER : self::RETRY_AFTER;
+			$ttl         = null === $destination ? $retry_after : self::MATCHED_TTL;
 		}
 		set_transient( self::transient(), $value, $ttl );
 
@@ -207,7 +224,7 @@ class Continue_Url {
 		$path = add_query_arg( 'source_url', rawurlencode( home_url() ), '/migration-plugin/destination' );
 		$args = array(
 			'method'      => 'GET',
-			'timeout'     => self::TIMEOUT,
+			'timeout'     => Migration_Start::is_enabled() ? self::START_TIMEOUT : self::TIMEOUT,
 			// Each hop gets its own timeout; the endpoint never redirects.
 			'redirection' => 0,
 		);

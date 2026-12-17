@@ -571,8 +571,9 @@ function wpcom_migration_e2e_connection_step( $step ) {
 			$last = get_option( 'wpcom_migration_e2e_destination_last' );
 			wpcom_migration_e2e_expect_contains( $last['url'], '?source_url=' . rawurlencode( home_url() ) . '&', $step );
 			wpcom_migration_e2e_expect_contains( $last['url'], '&signature=', $step );
-			if ( 10 !== $last['timeout'] || 0 !== $last['redirection'] ) {
-				throw new RuntimeException( "Step '$step': expected a 10s timeout and no redirects: " . wp_json_encode( $last ) );
+			// The start is off: a short wait, as before the start.
+			if ( 2 !== $last['timeout'] || 0 !== $last['redirection'] ) {
+				throw new RuntimeException( "Step '$step': expected a 2s timeout and no redirects: " . wp_json_encode( $last ) );
 			}
 			// The connected user asks.
 			wpcom_migration_e2e_expect_contains( $last['url'], '&token=e2euserkey%3A1%3A1&', $step );
@@ -646,7 +647,8 @@ function wpcom_migration_e2e_connection_step( $step ) {
 				throw new RuntimeException( "Step '$step': a failed fetch is not an answer of no match." );
 			}
 			wpcom_migration_e2e_expect_destination_requests( $before + 1, $step );
-			wpcom_migration_e2e_expect_stored_for( Continue_Url::RETRY_AFTER, $step );
+			// The start is off: kept five minutes, as before the start.
+			wpcom_migration_e2e_expect_stored_for( 5 * MINUTE_IN_SECONDS, $step );
 			break;
 
 		case 'continue-url-failure-recovers':

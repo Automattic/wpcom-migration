@@ -101,6 +101,21 @@ function wpcom_migration_e2e_start_step( $step ) {
 			$html = wpcom_migration_e2e_render_start_screen();
 			wpcom_migration_e2e_expect_not_contains( $html, Migration_Start::START_ACTION, $step );
 			wpcom_migration_e2e_expect_contains( $html, 'Continue on WordPress.com', $step );
+
+			// With the start on, the request may take longer, and a failure is
+			// kept only briefly, so one doesn't hide the start for long.
+			if ( 10 !== get_option( 'wpcom_migration_e2e_destination_last' )['timeout'] ) {
+				throw new RuntimeException( "Step '$step': expected a 10s timeout with the start on." );
+			}
+			wpcom_migration_e2e_expect_stored_for( 30, $step );
+
+			// A match and an answer of none are kept as with the start off.
+			wpcom_migration_e2e_destination( WPCOM_MIGRATION_E2E_MATCHED );
+			wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_stored_for( MINUTE_IN_SECONDS, $step );
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_stored_for( 15, $step );
 			break;
 
 		case 'render-enabled-no-openssl':
