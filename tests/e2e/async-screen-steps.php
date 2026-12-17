@@ -863,7 +863,8 @@ function wpcom_migration_e2e_expect_retry( $step ) {
 	// Another site's failure may be tried, with the key WordPress.com
 	// installed for the run that failed still stored.
 	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 778 ) );
-	Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
+	$key = wpcom_migration_e2e_public_key();
+	Exporter::enroll_public_key( $key );
 	wpcom_migration_e2e_expect_equals( true, Migration_Status::rest_status()->get_data()['can_retry'], $step );
 
 	// WordPress.com tries again: started, though that key is still stored.
@@ -890,9 +891,17 @@ function wpcom_migration_e2e_expect_retry( $step ) {
 	wpcom_migration_e2e_expect_requests( 'start', 0, $step );
 	wpcom_migration_e2e_expect_equals( false, get_option( Migration_Start::RETRY_SPENT_OPTION ), $step );
 
-	// The try's new key ends the start.
-	Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
+	// WordPress.com may install the same key again: the try still holds.
+	Exporter::discard_credentials();
+	Exporter::enroll_public_key( $key );
+	wpcom_migration_e2e_expect_equals( true, Migration_Start::is_started(), $step );
+
+	// Once the try runs, the start ends, and a later failure shows as one.
+	wpcom_migration_e2e_status( array( 'state' => 'running' ) + wpcom_migration_e2e_failed( 778 ) );
+	wpcom_migration_e2e_expect_equals( 'progress', Migration_Status::rest_status()->get_data()['screen'], $step );
 	wpcom_migration_e2e_expect_equals( false, Migration_Start::is_started(), $step );
+	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 778 ) );
+	wpcom_migration_e2e_expect_equals( 'attention', Migration_Status::rest_status()->get_data()['screen'], $step );
 	Exporter::discard_credentials();
 
 	// Deactivation forgets the spent try with the start.

@@ -65,12 +65,12 @@ class Migration_Start {
 	const CODE_QUERY_ARG = 'wpcom_migration_start_code';
 
 	/**
-	 * Option holding { user_id, started_at, blog_id, retry, key } once a start
-	 * from this site succeeded, until WordPress.com has installed a new export
-	 * key or STARTED_TTL has passed. blog_id names the new site WordPress.com
-	 * answered with, or is null when it named none. retry says it tried a
-	 * failed migration again; key fingerprints the key stored then, or is ''
-	 * for none. While it holds, nobody may start again: not a
+	 * Option holding { user_id, started_at, blog_id, retry } once a start
+	 * from this site succeeded, until WordPress.com has installed the export
+	 * key (for a retry, until the status leaves failed) or STARTED_TTL has
+	 * passed. blog_id names the new site WordPress.com answered with, or is
+	 * null when it named none. retry says it tried a failed migration again.
+	 * While it holds, nobody may start again: not a
 	 * second press before WordPress.com names the new site, and not another
 	 * administrator, whose own start would replace the key.
 	 *
@@ -223,8 +223,17 @@ class Migration_Start {
 	 * @param array|null $status A status, as Migration_Status::current() gives it.
 	 */
 	public static function note_status( $status ) {
-		if ( null !== $status && 'failed' !== $status['state'] && self::is_retry_spent( $status['blog_id'] ) ) {
+		if ( null === $status || 'failed' === $status['state'] ) {
+			return;
+		}
+
+		if ( self::is_retry_spent( $status['blog_id'] ) ) {
 			delete_option( self::RETRY_SPENT_OPTION );
+		}
+
+		// The retry has run: a later failure shows as one.
+		if ( self::is_retrying() && self::owns( $status ) ) {
+			self::forget();
 		}
 	}
 
@@ -264,7 +273,7 @@ class Migration_Start {
 
 	/**
 	 * Whether a start from this site, by anyone, is under way: it succeeded,
-	 * and WordPress.com has neither installed a new key since, nor reported to
+	 * and WordPress.com has neither installed the key since, nor reported to
 	 * the user who started it that the migration it began was called off, nor
 	 * taken longer than STARTED_TTL. Once the key is in place, the screen is
 	 * the one for a site whose key WordPress.com installed.
@@ -273,8 +282,8 @@ class Migration_Start {
 	 * the start named: the status is each user's own, and may name an older
 	 * migration.
 	 *
-	 * A retry starts with the failed run's key stored, so only a key other
-	 * than the one stored at the start ends it.
+	 * A retry starts with the failed run's key stored, and WordPress.com may
+	 * install the same key again, so a key doesn't end it; note_status() does.
 	 *
 	 * @return bool
 	 */
@@ -287,10 +296,9 @@ class Migration_Start {
 		$called_off = isset( $started['user_id'], $started['blog_id'] ) && get_current_user_id() === (int) $started['user_id']
 			&& Migration_Status::is_cancelled_for( (int) $started['blog_id'] );
 
-		$key         = self::key_fingerprint();
-		$key_changed = '' !== $key && ( $started['key'] ?? '' ) !== $key;
+		$key_installed = empty( $started['retry'] ) && '' !== Key_Page::stored_key();
 
-		if ( $key_changed || time() - (int) $started['started_at'] > self::STARTED_TTL || $called_off ) {
+		if ( $key_installed || time() - (int) $started['started_at'] > self::STARTED_TTL || $called_off ) {
 			self::forget();
 			return false;
 		}
@@ -306,17 +314,6 @@ class Migration_Start {
 	public static function is_retrying() {
 		$started = get_option( self::STARTED_OPTION );
 		return self::is_started() && ! empty( $started['retry'] );
-	}
-
-	/**
-	 * A fingerprint of the stored key, or '' for none. The key is public;
-	 * this only tells keys apart.
-	 *
-	 * @return string
-	 */
-	private static function key_fingerprint() {
-		$key = Key_Page::stored_key();
-		return '' === $key ? '' : hash( 'sha256', $key );
 	}
 
 	/**
@@ -452,7 +449,6 @@ class Migration_Start {
 				'started_at' => time(),
 				'blog_id'    => $started['blog_id'],
 				'retry'      => $retry,
-				'key'        => self::key_fingerprint(),
 			),
 			false
 		);
