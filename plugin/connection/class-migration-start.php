@@ -110,12 +110,19 @@ class Migration_Start {
 	const NOT_QUEUED_CODE = 'site_migration_not_queued';
 
 	/**
+	 * WordPress.com's codes for a start already under way.
+	 *
+	 * @var string[]
+	 */
+	const ALREADY_STARTING_CODES = array( 'migration_plugin_start_in_progress', 'site_migration_already_in_progress' );
+
+	/**
 	 * Explained codes shown as a warning, not an error: nothing went wrong
 	 * that waiting won't fix.
 	 *
 	 * @var string[]
 	 */
-	const WARNING_CODES = array( 'migration_plugin_start_in_progress', 'site_migration_already_in_progress', self::NOT_QUEUED_CODE );
+	const WARNING_CODES = array( ...self::ALREADY_STARTING_CODES, self::NOT_QUEUED_CODE );
 
 	/**
 	 * Option holding the blog_id of the site on WordPress.com whose failed
@@ -169,7 +176,7 @@ class Migration_Start {
 	 * Whether the current user may start the migration here: may_offer(), no
 	 * start under way, and either WordPress.com reports no migration of this
 	 * site (none under way, waiting, completed or with its team) and no site
-	 * of theirs waiting for it, or is_unqueued().
+	 * of theirs waiting for it, or is_ready_in_preview().
 	 *
 	 * No answer counts as a no: starting a completed migration again would
 	 * make a second site. The status is asked first; the destination only
@@ -194,13 +201,13 @@ class Migration_Start {
 		}
 
 		$status = Migration_Status::current();
-		return null !== $status && self::is_unqueued( $status );
+		return null !== $status && self::is_ready_in_preview( $status );
 	}
 
 	/**
 	 * Whether a status is a migration set up into a live preview but not yet
-	 * copying, as after a start answered with NOT_QUEUED_CODE: ready, not
-	 * with WordPress.com's team. Starting again queues it.
+	 * copying, and not with WordPress.com's team, as after a start answered
+	 * with NOT_QUEUED_CODE. Starting again queues it.
 	 *
 	 * Without a live preview, the migration was set up another way, and a
 	 * start would create a new preview site instead.
@@ -208,7 +215,7 @@ class Migration_Start {
 	 * @param array $status A status, as Migration_Status::current() gives it.
 	 * @return bool
 	 */
-	private static function is_unqueued( array $status ) {
+	private static function is_ready_in_preview( array $status ) {
 		return 'ready' === $status['state'] && ! Migration_Status::is_assisted( $status ) && self::has_live_preview( $status );
 	}
 
@@ -634,17 +641,16 @@ class Migration_Start {
 	 * Renders the form that starts the migration. The button disables itself
 	 * once pressed, so a second press doesn't post again.
 	 *
-	 * @param string $label     What the button reads; '' for the start
-	 *                          screen's "Migrate to WordPress.com".
-	 * @param bool   $secondary Whether it is a secondary button.
+	 * @param string $label What the button reads; '' for the start screen's
+	 *                      "Migrate to WordPress.com".
 	 */
-	public static function render_start_button( $label = '', $secondary = false ) {
+	public static function render_start_button( $label = '' ) {
 		?>
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="this.querySelector( 'button' ).disabled = true;">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::START_ACTION ); ?>" />
 			<input type="hidden" name="<?php echo esc_attr( self::KIND_FIELD ); ?>" value="start" />
 			<?php wp_nonce_field( self::START_ACTION ); ?>
-			<button type="submit" class="wpcom-migration-button<?php echo $secondary ? ' wpcom-migration-button--secondary' : ''; ?>">
+			<button type="submit" class="wpcom-migration-button">
 				<?php echo esc_html( '' !== $label ? $label : __( 'Migrate to WordPress.com', 'wpcom-migration' ) ); ?>
 			</button>
 		</form>
@@ -770,10 +776,10 @@ class Migration_Start {
 
 		if ( self::NOT_QUEUED_CODE === $code ) {
 			return '<strong>' . esc_html__( 'WordPress.com has set up your site but couldn\'t start copying it yet.', 'wpcom-migration' ) . '</strong> '
-				. esc_html__( 'Wait a moment, then try again.', 'wpcom-migration' );
+				. esc_html__( 'Wait a moment, then press Start migration.', 'wpcom-migration' );
 		}
 
-		if ( in_array( $code, array( 'migration_plugin_start_in_progress', 'site_migration_already_in_progress' ), true ) ) {
+		if ( in_array( $code, self::ALREADY_STARTING_CODES, true ) ) {
 			return '<strong>' . esc_html__( 'WordPress.com is already starting this site\'s migration.', 'wpcom-migration' ) . '</strong> '
 				. esc_html__( 'Reload this page in a moment to follow its progress.', 'wpcom-migration' );
 		}

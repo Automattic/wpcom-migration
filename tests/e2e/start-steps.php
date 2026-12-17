@@ -1534,7 +1534,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = 'failed';
 			$_GET[ Migration_Start::CODE_QUERY_ARG ]   = Migration_Start::NOT_QUEUED_CODE;
 			$html                                      = wpcom_migration_e2e_render_start_screen();
-			wpcom_migration_e2e_expect_contains( $html, '<div class="notice notice-warning inline is-dismissible"><p><strong>WordPress.com has set up your site but couldn&#39;t start copying it yet.</strong> Wait a moment, then try again.</p></div>', $step );
+			wpcom_migration_e2e_expect_contains( $html, '<div class="notice notice-warning inline is-dismissible"><p><strong>WordPress.com has set up your site but couldn&#39;t start copying it yet.</strong> Wait a moment, then press Start migration.</p></div>', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'Not queued.', $step );
 			break;
 

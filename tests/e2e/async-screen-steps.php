@@ -384,7 +384,7 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 				)
 			);
 			$data = wpcom_migration_e2e_expect_start_answer( 'failed', Migration_Start::NOT_QUEUED_CODE, $step );
-			wpcom_migration_e2e_expect_equals( 'WordPress.com has set up your site but couldn\'t start copying it yet. Wait a moment, then try again.', $data['message'], $step );
+			wpcom_migration_e2e_expect_equals( 'WordPress.com has set up your site but couldn\'t start copying it yet. Wait a moment, then press Start migration.', $data['message'], $step );
 			wpcom_migration_e2e_expect_equals( 'warning', $data['type'], $step );
 			wpcom_migration_e2e_expect_equals( array(), $data['actions'], $step );
 			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
@@ -1016,19 +1016,28 @@ function wpcom_migration_e2e_expect_start_ready( $step ) {
 	add_filter( 'wpcom_migration_start_enabled', '__return_true' );
 	wpcom_migration_e2e_destination( null );
 
-	// Offered in the view and on the server's screen, beside Continue and the
-	// key button.
+	// Offered in the view and on the server's screen: Start migration leads,
+	// Continue follows, and the key is a quiet link.
 	wpcom_migration_e2e_status( wpcom_migration_e2e_ready( 780 ) );
 	$view = Migration_Status::rest_status()->get_data();
-	if ( 'ready' !== $view['screen'] || true !== $view['can_start'] || Migration_Start::START_ACTION !== $view['start_form']['action'] || 'start' !== $view['start_form']['kind'] || 'add' !== $view['key']['button'] ) {
+	if ( 'ready' !== $view['screen'] || true !== $view['can_start'] || Migration_Start::START_ACTION !== $view['start_form']['action'] || 'start' !== $view['start_form']['kind']
+		|| '' !== $view['key']['button'] || true !== $view['key']['link'] ) {
 		throw new RuntimeException( "Step '$step': a ready migration into a live preview should offer a start: " . wp_json_encode( $view ) );
 	}
 	$html = wpcom_migration_e2e_render_start_screen();
+	wpcom_migration_e2e_expect_contains( $html, 'Your site is set up on WordPress.com but hasn&#8217;t started copying yet. Start the migration here, or manage it on WordPress.com.', $step );
+	wpcom_migration_e2e_expect_not_contains( $html, 'Head over to WordPress.com to start', $step );
 	wpcom_migration_e2e_expect_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
 	wpcom_migration_e2e_expect_contains( $html, 'name="' . Migration_Start::KIND_FIELD . '" value="start"', $step );
-	wpcom_migration_e2e_expect_contains( $html, 'Start migration', $step );
-	wpcom_migration_e2e_expect_contains( $html, 'Continue on WordPress.com', $step );
-	wpcom_migration_e2e_expect_contains( $html, 'Add Migration Key', $step );
+	if ( ! preg_match( '#<button type="submit" class="wpcom-migration-button">\s*Start migration\s*</button>#', $html ) ) {
+		throw new RuntimeException( "Step '$step': Start migration should be the primary button." );
+	}
+	wpcom_migration_e2e_expect_contains( $html, '<a class="wpcom-migration-button wpcom-migration-button--secondary" target="_top" href="' . WPCOM_MIGRATION_E2E_MANAGE_URL . '">', $step );
+	if ( strpos( $html, 'Start migration' ) > strpos( $html, 'Continue on WordPress.com' ) ) {
+		throw new RuntimeException( "Step '$step': Start migration should come before Continue on WordPress.com." );
+	}
+	wpcom_migration_e2e_expect_contains( $html, wpcom_migration_e2e_key_link(), $step );
+	wpcom_migration_e2e_expect_not_contains( $html, 'wpcom-migration-button--secondary" href="' . esc_url( Key_Page::page_url() ) . '"', $step );
 	wpcom_migration_e2e_expect_primary_count( $html, 1, $step );
 
 	// The destination isn't asked: a site waiting there is this one.
@@ -1083,6 +1092,15 @@ function wpcom_migration_e2e_expect_start_ready( $step ) {
 		$html = wpcom_migration_e2e_render_start_screen();
 		wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', "$step ($case)" );
 		wpcom_migration_e2e_expect_not_contains( $html, 'Start migration', "$step ($case)" );
+		wpcom_migration_e2e_expect_not_contains( $html, 'hasn&#8217;t started copying yet', "$step ($case)" );
+		if ( 'ready' === $expected[1] ) {
+			// The ready screen as it always was: Continue leads, with the key
+			// button.
+			wpcom_migration_e2e_expect_contains( $html, 'Your site is ready to migrate. Head over to WordPress.com to start', "$step ($case)" );
+			wpcom_migration_e2e_expect_contains( $html, '<a class="wpcom-migration-button" target="_top" href="' . WPCOM_MIGRATION_E2E_MANAGE_URL . '">', "$step ($case)" );
+			wpcom_migration_e2e_expect_contains( $html, 'wpcom-migration-button--secondary" href="' . esc_url( Key_Page::page_url() ) . '"', "$step ($case)" );
+			wpcom_migration_e2e_expect_not_contains( $html, wpcom_migration_e2e_key_link(), "$step ($case)" );
+		}
 		wpcom_migration_e2e_expect_start_answer( 'not_offered', '', "$step ($case)", 'start' );
 		wpcom_migration_e2e_expect_requests( 'start', 0, "$step ($case)" );
 	}

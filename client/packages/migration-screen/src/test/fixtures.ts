@@ -92,7 +92,7 @@ export function readyScreen( overrides: Partial< ScreenData > = {} ) {
 		poll: true,
 		can_start: true,
 		start_form: START_FORM,
-		key: { url: KEY_URL, button: 'add', link: false, stored: false },
+		key: { url: KEY_URL, button: '', link: true, stored: false },
 		links: { continue: MANAGE_URL, follow: '', preview: '', connect: '', site: '' },
 		...overrides,
 	} );

@@ -247,9 +247,12 @@ class Screen_State {
 			if ( 'ready' === $screen ) {
 				// Set up but not copying, as when WordPress.com couldn't
 				// queue a start: starting again queues it.
+				// The key is linked quietly beside the start.
 				$view['can_start'] = Migration_Start::can_start();
 				if ( $view['can_start'] ) {
-					$view['start_form'] = self::start_form( 'start' );
+					$view['start_form']  = self::start_form( 'start' );
+					$view['key']['link'] = true;
+					$offer_key           = false;
 				}
 			} elseif ( 'attention' === $screen ) {
 				$view['error']             = $current['error'];

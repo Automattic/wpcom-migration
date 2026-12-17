@@ -157,8 +157,25 @@ function AttentionScreen( { data, busy, onRetry }: ScreenProps ) {
 function ReportedScreen( { data, busy, onStart }: ScreenProps ) {
 	const buttons: Array< [ string, string ] > = [];
 	let sentences: ReactNode;
+	// Set up into a live preview but not copying: starting here queues it.
+	const startHere = data.screen === 'ready' && data.can_start;
 
-	if ( data.screen === 'ready' ) {
+	if ( startHere ) {
+		sentences = (
+			<>
+				<Sentence>
+					{ __(
+						"Your site is set up on WordPress.com but hasn't started copying yet. Start the migration here, or manage it on WordPress.com.",
+						'wpcom-migration'
+					) }
+				</Sentence>
+				<Sentence>
+					{ __( "Keep this plugin active until the migration is done. We'll email you when it's finished.", 'wpcom-migration' ) }
+				</Sentence>
+			</>
+		);
+		buttons.push( [ data.links.continue, __( 'Continue on WordPress.com', 'wpcom-migration' ) ] );
+	} else if ( data.screen === 'ready' ) {
 		sentences = (
 			<>
 				<Sentence>
@@ -228,21 +245,14 @@ function ReportedScreen( { data, busy, onStart }: ScreenProps ) {
 		<>
 			{ sentences }
 			<div className="wpcom-migration-actions">
-				{ buttons.map( ( [ url, label ], index ) => (
-					<WpcomButton key={ index } url={ url } label={ label } secondary={ index > 0 } />
-				) ) }
-				{ /* Set up but not copying: starting again queues it. */ }
-				{ data.screen === 'ready' && data.can_start && (
-					<button
-						type="button"
-						className="wpcom-migration-button wpcom-migration-button--secondary"
-						onClick={ onStart }
-						disabled={ busy !== null }
-						aria-busy={ busy === 'start' }
-					>
+				{ startHere && (
+					<button type="button" className="wpcom-migration-button" onClick={ onStart } disabled={ busy !== null } aria-busy={ busy === 'start' }>
 						{ busy === 'start' ? __( 'Starting your migration…', 'wpcom-migration' ) : __( 'Start migration', 'wpcom-migration' ) }
 					</button>
 				) }
+				{ buttons.map( ( [ url, label ], index ) => (
+					<WpcomButton key={ index } url={ url } label={ label } secondary={ startHere || index > 0 } />
+				) ) }
 				<KeyButton data={ data } />
 			</div>
 			{ data.key.link && <QuietKeyLink url={ data.key.url } /> }

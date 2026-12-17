@@ -290,7 +290,7 @@ describe( 'Start migration on the ready screen', () => {
 					startAnswer( {
 						result: 'failed',
 						code: 'site_migration_not_queued',
-						message: "WordPress.com has set up your site but couldn't start copying it yet. Wait a moment, then try again.",
+						message: "WordPress.com has set up your site but couldn't start copying it yet. Wait a moment, then press Start migration.",
 						type: 'warning',
 						status: readyScreen(),
 					} )

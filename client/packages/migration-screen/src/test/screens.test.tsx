@@ -66,16 +66,25 @@ describe( 'Screen', () => {
 		expect( link( container, 'Continue on WordPress.com' ) ).toBe( MANAGE_URL );
 		expect( link( container, 'Add Migration Key' ) ).toBe( KEY_URL );
 		expect( container.querySelector( 'button' ) ).toBeNull();
+		expect( container.querySelector( 'a.wpcom-migration-text-link' ) ).toBeNull();
+		expect( container.querySelector( '.wpcom-migration-button--secondary' )?.textContent ).toBe( 'Add Migration Key' );
 	} );
 
-	it( 'ready, with a start offered: Start migration beside Continue and the key', () => {
+	it( 'ready, with a start offered: Start migration first, then Continue, and the quiet key link', () => {
 		let started = 0;
 		const { container, screen } = draw( readyScreen(), { onStart: () => started++ } );
-		const button = screen.getByRole( 'button', { name: 'Start migration' } ) as HTMLButtonElement;
-		expect( button.className ).toBe( 'wpcom-migration-button wpcom-migration-button--secondary' );
+		expect( container.textContent ).toContain(
+			'Your site is set up on WordPress.com but hasn’t started copying yet. Start the migration here, or manage it on WordPress.com.'
+		);
+		expect( container.textContent ).not.toContain( 'Head over to WordPress.com to start' );
+		const actions = container.querySelector( '.wpcom-migration-actions' )!;
+		expect( Array.from( actions.children ).map( ( child ) => [ child.textContent, child.className ] ) ).toEqual( [
+			[ 'Start migration', 'wpcom-migration-button' ],
+			[ 'Continue on WordPress.com', 'wpcom-migration-button wpcom-migration-button--secondary' ],
+		] );
 		expect( link( container, 'Continue on WordPress.com' ) ).toBe( MANAGE_URL );
-		expect( link( container, 'Add Migration Key' ) ).toBe( KEY_URL );
-		button.click();
+		expect( container.querySelector( 'a.wpcom-migration-text-link' )?.getAttribute( 'href' ) ).toBe( KEY_URL );
+		screen.getByRole( 'button', { name: 'Start migration' } ).click();
 		expect( started ).toBe( 1 );
 	} );
 
