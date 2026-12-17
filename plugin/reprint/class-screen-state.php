@@ -262,8 +262,8 @@ class Screen_State {
 					$offer_key           = false;
 				}
 			} elseif ( 'attention' === $screen ) {
-				$view['error']             = $current['error'];
-				$view['findings']          = $current['findings'];
+				$view['error']             = self::error_text( $current );
+				$view['findings']          = self::finding_texts( $current );
 				$view['connection_failed'] = $current['connection_failed'];
 				$offer_key                 = $current['connection_failed'];
 				// A failed migration can go on with the key, so link it
@@ -311,6 +311,54 @@ class Screen_State {
 		}
 
 		return $view;
+	}
+
+	/**
+	 * The plugin's words for the error a status reports, by its code, or ''
+	 * for none. WordPress.com's own message is English only, so it isn't
+	 * shown.
+	 *
+	 * @param array $status The status.
+	 * @return string Plain text.
+	 */
+	private static function error_text( array $status ) {
+		// A status stored before codes were kept has none.
+		$code = $status['error_code'] ?? null;
+		if ( null === $code ) {
+			return '';
+		}
+
+		$text = __( 'WordPress.com couldn\'t finish the migration.', 'wpcom-migration' );
+		if ( '' === $code ) {
+			return $text;
+		}
+
+		/* translators: %s: error code. */
+		return $text . ' ' . sprintf( Settings_Page::checked_format( __( 'Error code: %s.', 'wpcom-migration' ), 'Error code: %s.', 1 ), $code );
+	}
+
+	/**
+	 * The plugin's words for each finding a status reports, by its code. The
+	 * connection failure is left out: the screen explains it on its own.
+	 *
+	 * @param array $status The status.
+	 * @return string[] Plain text.
+	 */
+	private static function finding_texts( array $status ) {
+		$texts = array();
+		foreach ( $status['finding_codes'] ?? array() as $code ) {
+			if ( Migration_Status::CONNECTION_FAILED_FINDING === $code ) {
+				continue;
+			}
+			if ( '' === $code ) {
+				$texts[] = __( 'WordPress.com found a problem.', 'wpcom-migration' );
+				continue;
+			}
+			/* translators: %s: a code WordPress.com gives the problem. */
+			$texts[] = sprintf( Settings_Page::checked_format( __( 'WordPress.com found a problem. Code: %s.', 'wpcom-migration' ), 'WordPress.com found a problem. Code: %s.', 1 ), $code );
+		}
+
+		return array_values( array_unique( $texts ) );
 	}
 
 	/**

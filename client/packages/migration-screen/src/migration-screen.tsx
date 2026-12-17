@@ -108,6 +108,23 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 		const outcome = await request< StartAnswer >( { path: START_PATH, method: 'POST', data: { kind } } );
 		setBusy( null );
 
+		// The start was switched off: the server draws the screen now.
+		if ( outcome.kind === 'gone' ) {
+			browser.reload();
+			return;
+		}
+
+		// The session ended and no fresh nonce could be had: the form's nonce
+		// is as stale, so only a reload helps.
+		if ( outcome.kind === 'forbidden' && outcome.code === 'rest_cookie_invalid_nonce' ) {
+			setNotice( {
+				type: 'warning',
+				message: __( 'Reload this page to see the latest on your migration.', 'wpcom-migration' ),
+				actions: [],
+			} );
+			return;
+		}
+
 		if ( outcome.kind === 'forbidden' ) {
 			// As for admins signed in without WordPress's cookie: the form
 			// handler takes it from here.
@@ -117,9 +134,9 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 		}
 
 		if ( outcome.kind !== 'ok' ) {
-			let code = outcome.kind === 'forbidden' ? outcome.code || 'http_403' : 'http_404';
-			if ( outcome.kind === 'error' ) {
-				code = outcome.status ? `http_${ outcome.status }` : 'fetch_error';
+			let code = outcome.kind === 'forbidden' ? outcome.code || 'http_403' : 'fetch_error';
+			if ( outcome.kind === 'error' && outcome.status ) {
+				code = `http_${ outcome.status }`;
 			}
 			setNotice( {
 				type: 'error',
@@ -159,7 +176,9 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 		failures.current = 0;
 		setAttempt( ( value ) => value + 1 );
 		setData( status as MigrationScreenProps[ 'initial' ] );
-		if ( status.poll ) {
+		// After a timeout the answer is the screen from before the start,
+		// which may have begun anyway: ask once more even where it wouldn't.
+		if ( status.poll || ( answer.result === 'failed' && answer.code === 'wpcom_timeout' ) ) {
 			chain.schedule( status.poll_after );
 		}
 	}, [] );
@@ -177,10 +196,22 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 	const onStart = useCallback( () => void start( 'start' ), [ start ] );
 	const onRetry = useCallback( () => void start( 'retry' ), [ start ] );
 
+	// Whether focus is in the screen before this render, which may remove
+	// the element that has it, such as the Start or Try again button.
+	const root = useRef< HTMLDivElement >( null );
+	const focusWasInside = useRef( false );
+	focusWasInside.current = !! root.current?.contains( document.activeElement );
+	useEffect( () => {
+		const active = document.activeElement;
+		if ( focusWasInside.current && ( ! active || active === document.body ) ) {
+			focusHeading( root.current );
+		}
+	}, [ data, busy ] );
+
 	const announced = data.screen === 'started' || data.screen === 'progress' ? stepText( data ) : '';
 
 	return (
-		<div className="wpcom-migration-screen" data-screen={ data.screen }>
+		<div className="wpcom-migration-screen" data-screen={ data.screen } ref={ root }>
 			{ notice && (
 				<Notice
 					status={ notice.type }
@@ -197,6 +228,23 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 			</div>
 		</div>
 	);
+}
+
+/**
+ * Moves focus to the page's heading, or else to the screen, once the
+ * element that had it is gone.
+ *
+ * @param screen The screen's element.
+ */
+function focusHeading( screen: HTMLElement | null ) {
+	const target = screen?.closest( '.wpcom-migration-content' )?.querySelector< HTMLElement >( 'h1' ) ?? screen;
+	if ( ! target ) {
+		return;
+	}
+	if ( ! target.hasAttribute( 'tabindex' ) ) {
+		target.setAttribute( 'tabindex', '-1' );
+	}
+	target.focus();
 }
 
 /**

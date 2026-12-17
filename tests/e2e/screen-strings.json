@@ -1,0 +1,46 @@
+{
+	"start": {
+		"sentence": "WordPress.com copies your posts, pages, media, themes, plugins, and settings into a free preview site. This site will stay online while we copy it.",
+		"action": "Migrate to WordPress.com"
+	},
+	"started": {
+		"sentence": "Your migration is under way. This site will stay online while it's copied.",
+		"action": "Follow on WordPress.com"
+	},
+	"progress": {
+		"sentence": "Your migration is under way. This site will stay online while it's copied.",
+		"action": "Follow on WordPress.com"
+	},
+	"ready": {
+		"sentence": "Your site is ready to migrate. Head over to WordPress.com to start and manage the migration. This site will stay online while it's copied.",
+		"action": "Continue on WordPress.com"
+	},
+	"attention": {
+		"sentence": "Your migration has stopped and needs your attention. Head over to WordPress.com to see what happened and carry on.",
+		"action": "Continue on WordPress.com"
+	},
+	"preview": {
+		"sentence": "Your site has been copied into a free preview site on WordPress.com.",
+		"action": "Preview your site"
+	},
+	"expired": {
+		"sentence": "Your free preview site on WordPress.com has expired.",
+		"action": "Continue on WordPress.com"
+	},
+	"kept": {
+		"sentence": "Your site is on WordPress.com.",
+		"action": "Connect example.com"
+	},
+	"completed": {
+		"sentence": "Your migration is complete. Your site is on WordPress.com.",
+		"action": "Continue on WordPress.com"
+	},
+	"assisted": {
+		"sentence": "WordPress.com's migration team is taking care of moving your site. There's nothing you need to do here; they'll email you with any news.",
+		"action": "Open your site on WordPress.com"
+	},
+	"source_mismatch": {
+		"sentence": "WordPress.com has an old address for this site, so it can't start or show your migration from here.",
+		"action": "Add Migration Key"
+	}
+}

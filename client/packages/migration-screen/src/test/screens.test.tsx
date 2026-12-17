@@ -46,9 +46,25 @@ describe( 'Screen', () => {
 		expect( bar.getAttribute( 'aria-valuetext' ) ).toBe( '42% · Step 2 of 4: Checking your site' );
 		expect( ( container.querySelector( '.wpcom-migration-progress-bar__fill' ) as HTMLElement ).style.width ).toBe( '42%' );
 		expect( container.querySelectorAll( '.is-done' ) ).toHaveLength( 1 );
-		expect( screen.getByText( 'Copying <uploads> & more' ) ).toBeTruthy();
+		expect( screen.getByText( 'Copying <uploads> & more' ).getAttribute( 'aria-live' ) ).toBe( 'polite' );
 		expect( screen.getByText( /when it’s finished/ ) ).toBeTruthy();
 		expect( screen.queryByText( 'Add Migration Key' ) ).toBeNull();
+	} );
+
+	it( 'progress without a message: the live region is already in place, hidden', () => {
+		const { container } = draw( progressScreen() );
+		const message = container.querySelector( '.wpcom-migration-progress' ) as HTMLElement;
+		expect( message.getAttribute( 'aria-live' ) ).toBe( 'polite' );
+		expect( message.hidden ).toBe( true );
+	} );
+
+	it( 'says in words, not with a label on the arrow, that a link opens a new tab', () => {
+		const { container } = draw( progressScreen() );
+		const external = container.querySelector( '.wpcom-migration-external-link' ) as HTMLElement;
+		expect( external.querySelector( '.screen-reader-text' )?.textContent ).toBe( ' (opens in a new tab)' );
+		const icon = external.querySelector( '.wpcom-migration-external-link__icon' ) as HTMLElement;
+		expect( icon.getAttribute( 'aria-hidden' ) ).toBe( 'true' );
+		expect( icon.hasAttribute( 'aria-label' ) ).toBe( false );
 	} );
 
 	it( 'progress without a percent: the middle of the step, pulsing', () => {

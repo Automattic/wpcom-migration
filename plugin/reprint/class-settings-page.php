@@ -709,8 +709,19 @@ class Settings_Page {
 		echo '<p class="wpcom-migration-description">'
 			. '<a class="wpcom-migration-external-link" href="' . esc_url( $url ) . '" target="_blank" rel="noreferrer">'
 			. '<span class="wpcom-migration-external-link__contents">' . esc_html( $label ) . '</span>'
-			. '<span class="wpcom-migration-external-link__icon" aria-label="' . esc_attr__( '(opens in a new tab)', 'wpcom-migration' ) . '">' . ( is_rtl() ? '&#8598;' : '&#8599;' ) . '</span>'
+			. self::new_tab_marker() // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- new_tab_marker() escapes.
 			. '</a></p>';
+	}
+
+	/**
+	 * What follows a link's words to say it opens in a new tab: hidden text
+	 * for screen readers, and an arrow for everyone else.
+	 *
+	 * @return string Escaped HTML.
+	 */
+	private static function new_tab_marker() {
+		return '<span class="screen-reader-text"> ' . esc_html__( '(opens in a new tab)', 'wpcom-migration' ) . '</span>'
+			. '<span class="wpcom-migration-external-link__icon" aria-hidden="true">' . ( is_rtl() ? '&#8598;' : '&#8599;' ) . '</span>';
 	}
 
 	/**
@@ -724,7 +735,7 @@ class Settings_Page {
 	public static function wordpress_com_link() {
 		return '<a class="wpcom-migration-external-link" href="' . esc_url( \Automattic\WPCOM_Migration\Connect_Page::SITES_URL ) . '" target="_blank" rel="noreferrer">'
 			. '<span class="wpcom-migration-external-link__contents">WordPress.com</span>'
-			. '<span class="wpcom-migration-external-link__icon" aria-label="' . esc_attr__( '(opens in a new tab)', 'wpcom-migration' ) . '">' . ( is_rtl() ? '&#8598;' : '&#8599;' ) . '</span>'
+			. self::new_tab_marker()
 			. '</a>';
 	}
 }

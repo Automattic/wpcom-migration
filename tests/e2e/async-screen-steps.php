@@ -108,6 +108,10 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			wpcom_migration_e2e_expect_retry( $step );
 			break;
 
+		case 'start-holds':
+			wpcom_migration_e2e_expect_start_holds( $step );
+			break;
+
 		case 'retry-form-stale':
 			// A Migrate form with no kind, posted over a failure.
 			wpcom_migration_e2e_destination( null );
@@ -729,20 +733,6 @@ function wpcom_migration_e2e_expect_start_answer( $result, $code, $step, $kind =
 }
 
 /**
- * Fails unless two values are the same.
- *
- * @param mixed  $expected The expected value.
- * @param mixed  $actual   The value.
- * @param string $step     Step name, for the message.
- * @throws RuntimeException When they differ.
- */
-function wpcom_migration_e2e_expect_equals( $expected, $actual, $step ) {
-	if ( $expected !== $actual ) {
-		throw new RuntimeException( "Step '$step': expected " . wp_json_encode( $expected ) . ', got ' . wp_json_encode( $actual ) );
-	}
-}
-
-/**
  * The start route's actions for a notice with the key link.
  *
  * @return array
@@ -945,6 +935,9 @@ function wpcom_migration_e2e_expect_screens( $step ) {
 			continue;
 		}
 
+		// The words the script's tests expect of the same screen.
+		wpcom_migration_e2e_expect_screen_strings( $screen, $html, "$step: $screen" );
+
 		// By default the script draws it: the container, and only its script.
 		remove_all_filters( 'wpcom_migration_async_screen' );
 		wpcom_migration_e2e_reset_scripts();
@@ -956,11 +949,55 @@ function wpcom_migration_e2e_expect_screens( $step ) {
 	}
 	remove_all_filters( 'wpcom_migration_async_screen' );
 
+	// Every screen the script draws has its words listed, and only those.
+	$listed = array_keys( wpcom_migration_e2e_screen_strings() );
+	$drawn  = Screen_State::DRAWN_IN_BROWSER;
+	sort( $listed );
+	sort( $drawn );
+	wpcom_migration_e2e_expect_equals( $drawn, $listed, "$step: screen-strings.json" );
+
 	wp_set_current_user( 1 );
 	Migration_Start::forget();
 	Exporter::discard_credentials();
 	wpcom_migration_e2e_destination( null );
 	wpcom_migration_e2e_status( null );
+}
+
+/**
+ * Each screen the script draws, with a sentence and an action label it
+ * shows. The script's tests read the same file.
+ *
+ * @return array<string, array{sentence: string, action: string}>
+ */
+function wpcom_migration_e2e_screen_strings() {
+	return json_decode( (string) file_get_contents( __DIR__ . '/screen-strings.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file.
+}
+
+/**
+ * Fails unless the server's screen shows the sentence and action listed for
+ * it, read as text, with curly apostrophes as straight ones.
+ *
+ * @param string $screen The screen.
+ * @param string $html   The server's screen.
+ * @param string $step   Step name, for the message.
+ * @throws RuntimeException When either is missing.
+ */
+function wpcom_migration_e2e_expect_screen_strings( $screen, $html, $step ) {
+	$text = static function ( $fragment ) {
+		$plain = html_entity_decode( wp_strip_all_tags( $fragment ), ENT_QUOTES, 'UTF-8' );
+		return trim( (string) preg_replace( '/\s+/', ' ', str_replace( "\u{2019}", "'", $plain ) ) );
+	};
+
+	$expected = wpcom_migration_e2e_screen_strings()[ $screen ];
+	wpcom_migration_e2e_expect_contains( $text( $html ), $expected['sentence'], $step );
+
+	preg_match_all( '#<(a|button)\b[^>]*>(.*?)</\1>#s', $html, $matches );
+	foreach ( $matches[2] as $label ) {
+		if ( 0 === strpos( $text( $label ), $expected['action'] ) ) {
+			return;
+		}
+	}
+	throw new RuntimeException( "Step '$step': no link or button reads " . $expected['action'] );
 }
 
 /**
@@ -1088,6 +1125,102 @@ function wpcom_migration_e2e_expect_retry( $step ) {
 		throw new RuntimeException( "Step '$step': forget_all() should delete the start and the spent try." );
 	}
 
+	wpcom_migration_e2e_status( null );
+}
+
+/**
+ * Checks how long a start holds: a failed or timed-out start asks
+ * WordPress.com nothing more in its request, a start whose run failed or
+ * finished ends, and one the status can't tell from one that went nowhere
+ * ends after NOT_RUN_TTL.
+ *
+ * @param string $step Step name, for the message.
+ * @throws RuntimeException When it differs.
+ */
+function wpcom_migration_e2e_expect_start_holds( $step ) {
+	add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+	Migration_Start::forget_all();
+	Exporter::discard_credentials();
+
+	// Timed out, or unreachable: no second status or destination request
+	// after the start, and the answer is the screen this request saw.
+	foreach ( array(
+		'fail'     => 'wpcom_timeout',
+		'fail-tls' => 'wpcom_unreachable',
+	) as $response => $code ) {
+		wpcom_migration_e2e_destination( null );
+		wpcom_migration_e2e_status( null );
+		delete_option( 'wpcom_migration_e2e_start_status' );
+		update_option( 'wpcom_migration_e2e_start_response', $response );
+		$data = wpcom_migration_e2e_expect_start_answer( 'failed', $code, "$step ($code)" );
+		wpcom_migration_e2e_expect_requests( 'start', 1, "$step ($code)" );
+		wpcom_migration_e2e_expect_requests( 'status', 1, "$step ($code)" );
+		wpcom_migration_e2e_expect_requests( 'destination', 1, "$step ($code)" );
+		wpcom_migration_e2e_expect_equals( 'start', $data['status']['screen'], "$step ($code)" );
+		// The next request asks again.
+		wpcom_migration_e2e_expect_equals( false, get_transient( Migration_Status::transient() ), "$step ($code)" );
+		wpcom_migration_e2e_expect_not_started( "$step ($code)" );
+	}
+	delete_option( 'wpcom_migration_e2e_start_response' );
+
+	$record = static function ( $blog_id, $age, $retry = false ) {
+		update_option(
+			Migration_Start::STARTED_OPTION,
+			array(
+				'user_id'    => 1,
+				'started_at' => time() - $age,
+				'blog_id'    => $blog_id,
+				'retry'      => $retry,
+			),
+			false
+		);
+	};
+	$view   = static function () {
+		return Migration_Status::rest_status()->get_data();
+	};
+
+	// The run failed, or finished, before the key arrived: the start is over,
+	// and a failure offers Try again at once.
+	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 790 ) );
+	$record( 790, 60 );
+	$data = $view();
+	if ( 'attention' !== $data['screen'] || true !== $data['can_retry'] ) {
+		throw new RuntimeException( "Step '$step': a failed run should end the start and offer Try again: " . wp_json_encode( $data ) );
+	}
+	wpcom_migration_e2e_expect_not_started( $step );
+	wpcom_migration_e2e_status( array( 'state' => 'completed' ) + wpcom_migration_e2e_failed( 790 ) );
+	$record( 790, 60 );
+	wpcom_migration_e2e_expect_equals( false, Migration_Start::is_started(), $step );
+
+	// Another site's failure is an older migration's: the start holds.
+	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 791 ) );
+	$record( 790, 60 );
+	wpcom_migration_e2e_expect_equals( true, Migration_Start::is_started(), $step );
+
+	// A retry whose status still says failed holds for NOT_RUN_TTL, then the
+	// failure shows again with Try again.
+	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 792 ) );
+	$record( 792, Migration_Start::NOT_RUN_TTL - 60, true );
+	wpcom_migration_e2e_expect_equals( array( 'started', false ), array( $view()['screen'], $view()['can_retry'] ), $step );
+	$record( 792, Migration_Start::NOT_RUN_TTL + 1, true );
+	wpcom_migration_e2e_expect_equals( array( 'attention', true ), array( $view()['screen'], $view()['can_retry'] ), $step );
+	wpcom_migration_e2e_expect_not_started( $step );
+
+	// So does a start whose site stays set up but not copying, then Start
+	// migration shows.
+	wpcom_migration_e2e_status( wpcom_migration_e2e_ready( 793 ) );
+	$record( 793, Migration_Start::NOT_RUN_TTL - 60 );
+	wpcom_migration_e2e_expect_equals( array( 'started', false ), array( $view()['screen'], $view()['can_start'] ), $step );
+	$record( 793, Migration_Start::NOT_RUN_TTL + 1 );
+	wpcom_migration_e2e_expect_equals( array( 'ready', true ), array( $view()['screen'], $view()['can_start'] ), $step );
+	wpcom_migration_e2e_expect_not_started( $step );
+
+	// A start WordPress.com doesn't report yet holds for STARTED_TTL, as before.
+	wpcom_migration_e2e_status( null );
+	$record( 793, Migration_Start::NOT_RUN_TTL + 1 );
+	wpcom_migration_e2e_expect_equals( 'started', $view()['screen'], $step );
+
+	Migration_Start::forget_all();
 	wpcom_migration_e2e_status( null );
 }
 

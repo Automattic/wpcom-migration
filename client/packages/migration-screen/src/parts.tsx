@@ -97,7 +97,8 @@ export function ExternalLink( { url, label }: { url: string; label: string } ) {
 		<p className="wpcom-migration-description">
 			<a className="wpcom-migration-external-link" href={ url } target="_blank" rel="noreferrer">
 				<span className="wpcom-migration-external-link__contents">{ label }</span>
-				<span className="wpcom-migration-external-link__icon" aria-label={ __( '(opens in a new tab)', 'wpcom-migration' ) }>
+				<span className="screen-reader-text"> { __( '(opens in a new tab)', 'wpcom-migration' ) }</span>
+				<span className="wpcom-migration-external-link__icon" aria-hidden="true">
 					{ isRTL() ? '↖' : '↗' }
 				</span>
 			</a>

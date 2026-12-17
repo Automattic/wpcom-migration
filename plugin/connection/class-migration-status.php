@@ -155,7 +155,7 @@ class Migration_Status {
 	const MAX_LABEL_LENGTH = 100;
 
 	/**
-	 * Most characters kept of a message: the progress message, or the error.
+	 * Most characters kept of the progress message.
 	 *
 	 * @var int
 	 */
@@ -220,9 +220,10 @@ class Migration_Status {
 
 	/**
 	 * The current user's status of this site's migration: { state, assisted,
-	 * message, progress, error, findings, connection_failed, manage_url,
-	 * blog_id, preview, domain, poll_after }, or null when unknown or not
-	 * asked for. Asked only while the start is on and the user is connected.
+	 * message, progress, error_code, finding_codes, connection_failed,
+	 * manage_url, blog_id, preview, domain, poll_after }, or null when unknown
+	 * or not asked for. Asked only while the start is on and the user is
+	 * connected.
 	 *
 	 * @return array|null
 	 */
@@ -503,18 +504,21 @@ class Migration_Status {
 			return null;
 		}
 
-		// Every finding counts for the connection failure, labelled or not;
-		// up to ten labels are shown.
-		$findings          = array();
+		// Only codes are kept: the screen words them itself, translated.
+		// Every finding counts for the connection failure; up to ten are kept.
+		$finding_codes     = array();
 		$connection_failed = false;
 		if ( isset( $answer['findings'] ) && is_array( $answer['findings'] ) ) {
 			foreach ( $answer['findings'] as $finding ) {
-				if ( self::CONNECTION_FAILED_FINDING === self::text( $finding, 'code' ) ) {
+				if ( ! is_array( $finding ) ) {
+					continue;
+				}
+				$code = self::code( $finding );
+				if ( self::CONNECTION_FAILED_FINDING === $code ) {
 					$connection_failed = true;
 				}
-				$label = self::text( $finding, 'label' );
-				if ( '' !== $label && count( $findings ) < 10 ) {
-					$findings[] = $label;
+				if ( count( $finding_codes ) < 10 ) {
+					$finding_codes[] = $code;
 				}
 			}
 		}
@@ -546,8 +550,9 @@ class Migration_Status {
 			'assisted'          => isset( $answer['assisted'] ) && true === $answer['assisted'],
 			'message'           => self::text( $answer['progress'] ?? null, 'message', self::MAX_MESSAGE_LENGTH ),
 			'progress'          => self::trim_progress( $answer['progress'] ?? null ),
-			'error'             => self::text( $answer['error'] ?? null, 'message', self::MAX_MESSAGE_LENGTH ),
-			'findings'          => $findings,
+			// null for no error, '' for one without a code.
+			'error_code'        => isset( $answer['error'] ) && is_array( $answer['error'] ) ? self::code( $answer['error'] ) : null,
+			'finding_codes'     => $finding_codes,
 			'connection_failed' => $connection_failed,
 			'manage_url'        => self::link( $answer['site'] ?? null, 'manage_url' ),
 			'blog_id'           => isset( $answer['site']['blog_id'] ) && is_int( $answer['site']['blog_id'] ) ? $answer['site']['blog_id'] : null,
@@ -627,6 +632,17 @@ class Migration_Status {
 		}
 
 		return $text;
+	}
+
+	/**
+	 * A code field, such as an error's or a finding's, as a key, or '' when
+	 * missing.
+	 *
+	 * @param array $fields The fields.
+	 * @return string
+	 */
+	private static function code( array $fields ) {
+		return isset( $fields['code'] ) && is_string( $fields['code'] ) ? sanitize_key( substr( $fields['code'], 0, 64 ) ) : '';
 	}
 
 	/**

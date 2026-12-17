@@ -242,6 +242,88 @@ describe( 'starting', () => {
 		expect( container.querySelector( '.components-notice.is-error' )?.textContent ).toContain( 'Error code: fetch_error.' );
 		expect( shown( container ) ).toBe( 'start' );
 	} );
+
+	it( 'reloads when the start route is gone, as when the start was switched off', async () => {
+		serve( { start: [ answer( { code: 'rest_no_route' }, 404 ) ] } );
+		const { container, screen } = draw( startScreen() );
+
+		await press( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) );
+
+		expect( browser.reload ).toHaveBeenCalledTimes( 1 );
+		expect( container.querySelector( '.components-notice' ) ).toBeNull();
+	} );
+
+	it( 'asks for a reload, without posting the form, once the session has ended', async () => {
+		serve( {
+			start: [ answer( { code: 'rest_cookie_invalid_nonce' }, 403 ) ],
+			nonce: [ () => new Response( '0', { status: 400 } ) ],
+		} );
+		const { container, screen } = draw( startScreen() );
+
+		await press( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) );
+
+		expect( browser.submit ).not.toHaveBeenCalled();
+		expect( container.querySelector( '.components-notice.is-warning' )?.textContent ).toContain( 'Reload this page to see the latest on your migration.' );
+	} );
+
+	it( 'asks once more after WordPress.com didn’t answer in time', async () => {
+		serve( {
+			start: [
+				answer(
+					startAnswer( {
+						result: 'failed',
+						code: 'wpcom_timeout',
+						message: "WordPress.com didn't answer in time, so your migration may still be starting.",
+						type: 'warning',
+						status: startScreen(),
+					} )
+				),
+			],
+			status: [ answer( startedScreen() ) ],
+		} );
+		const { container, screen } = draw( startScreen() );
+
+		await press( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) );
+		expect( shown( container ) ).toBe( 'start' );
+		expect( statusCalls() ).toHaveLength( 0 );
+
+		await wait( 60 );
+		expect( statusCalls() ).toHaveLength( 1 );
+		expect( shown( container ) ).toBe( 'started' );
+	} );
+
+	it( 'moves focus to the heading once the pressed button is gone', async () => {
+		serve( { start: [ answer( startAnswer() ) ] } );
+		const page = document.createElement( 'main' );
+		page.className = 'wpcom-migration-content';
+		page.innerHTML = '<h1>Migrate your site to WordPress.com</h1>';
+		document.body.appendChild( page );
+		const { container } = render( <MigrationScreen initial={ startScreen() } />, { container: page.appendChild( document.createElement( 'div' ) ) } );
+
+		const button = within( container ).getByRole( 'button', { name: 'Migrate to WordPress.com' } );
+		button.focus();
+		await press( button );
+
+		expect( shown( container ) ).toBe( 'started' );
+		expect( document.activeElement ).toBe( page.querySelector( 'h1' ) );
+		expect( page.querySelector( 'h1' )?.getAttribute( 'tabindex' ) ).toBe( '-1' );
+	} );
+
+	it( 'leaves focus alone when it was elsewhere', async () => {
+		serve( { start: [ answer( startAnswer() ) ] } );
+		const page = document.createElement( 'main' );
+		page.className = 'wpcom-migration-content';
+		page.innerHTML = '<h1>Migrate your site to WordPress.com</h1><a href="#elsewhere">Elsewhere</a>';
+		document.body.appendChild( page );
+		const { container } = render( <MigrationScreen initial={ startScreen() } />, { container: page.appendChild( document.createElement( 'div' ) ) } );
+
+		const elsewhere = page.querySelector( 'a' ) as HTMLElement;
+		elsewhere.focus();
+		await press( within( container ).getByRole( 'button', { name: 'Migrate to WordPress.com' } ) );
+
+		expect( shown( container ) ).toBe( 'started' );
+		expect( document.activeElement ).toBe( elsewhere );
+	} );
 } );
 
 describe( 'starting after connecting', () => {
@@ -448,10 +530,11 @@ describe( 'polling', () => {
 			],
 		} );
 		const { container } = draw( progressScreen( { step: 2, percent: 20 } ) );
-		const region = container.querySelector( '[aria-live="polite"]' ) as HTMLElement;
+		const region = container.querySelector( '.screen-reader-text[aria-live="polite"]' ) as HTMLElement;
 		expect( region.hidden ).toBe( false );
 		expect( region.textContent ).toBe( 'Step 2 of 4: Checking your site' );
-		expect( container.querySelectorAll( '[aria-live]' ) ).toHaveLength( 1 );
+		// The step's announcer, and the message's own region.
+		expect( container.querySelectorAll( '[aria-live]' ) ).toHaveLength( 2 );
 
 		const changes: MutationRecord[] = [];
 		const observer = new MutationObserver( ( records ) => changes.push( ...records ) );

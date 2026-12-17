@@ -66,13 +66,12 @@ class Migration_Start {
 
 	/**
 	 * Option holding { user_id, started_at, blog_id, retry } once a start
-	 * from this site succeeded, until WordPress.com has installed the export
-	 * key (for a retry, until the status leaves failed) or STARTED_TTL has
-	 * passed. blog_id names the new site WordPress.com answered with, or is
-	 * null when it named none. retry says it tried a failed migration again.
-	 * While it holds, nobody may start again: not a
-	 * second press before WordPress.com names the new site, and not another
-	 * administrator, whose own start would replace the key.
+	 * from this site succeeded, until is_started() ends it. blog_id names the
+	 * new site WordPress.com answered with, or is null when it named none.
+	 * retry says it tried a failed migration again. While it holds, nobody
+	 * may start again: not a second press before WordPress.com names the new
+	 * site, and not another administrator, whose own start would replace the
+	 * key.
 	 *
 	 * @var string
 	 */
@@ -85,6 +84,16 @@ class Migration_Start {
 	 * @var int
 	 */
 	const STARTED_TTL = 30 * MINUTE_IN_SECONDS;
+
+	/**
+	 * Seconds a start is held while the status can't tell it from one that
+	 * went nowhere: a retry, whose status says failed until it runs, or a
+	 * start whose site is reported set up but not copying. After that the
+	 * screen shows the status as it is, with Try again or Start migration.
+	 *
+	 * @var int
+	 */
+	const NOT_RUN_TTL = 5 * MINUTE_IN_SECONDS;
 
 	/**
 	 * Seconds the request may take. It creates a site on WordPress.com, which
@@ -342,18 +351,22 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether a start from this site, by anyone, is under way: it succeeded,
-	 * and WordPress.com has neither installed the key since, nor reported to
-	 * the user who started it that the migration it began was called off, nor
-	 * taken longer than STARTED_TTL. Once the key is in place, the screen is
-	 * the one for a site whose key WordPress.com installed.
+	 * Whether a start from this site, by anyone, is under way. It ends after
+	 * STARTED_TTL, a retry after NOT_RUN_TTL, and earlier when:
 	 *
-	 * A call-off counts only for the user who started, and only for the site
-	 * the start named: the status is each user's own, and may name an older
-	 * migration.
+	 * - the status of the user who started says the site it named was called
+	 *   off, or, for a start that isn't a retry, failed or completed;
+	 * - that site is still set up but not copying after NOT_RUN_TTL;
+	 * - for a start that isn't a retry, the key is installed and that user's
+	 *   status reports more than none. Until then their screen keeps
+	 *   following the start, rather than dropping to Continue while the
+	 *   status catches up. For anyone else, the key ends it at once.
 	 *
-	 * A retry starts with the failed run's key stored, and WordPress.com may
-	 * install the same key again, so a key doesn't end it; note_status() does.
+	 * The status is each user's own, and may name an older migration, so only
+	 * the user who started reads it here, and only for the site the start
+	 * named. A retry starts with the failed run's key stored, and
+	 * WordPress.com may install the same key again, so a key doesn't end it;
+	 * note_status() does, once it runs.
 	 *
 	 * @return bool
 	 */
@@ -363,12 +376,30 @@ class Migration_Start {
 			return false;
 		}
 
-		$called_off = isset( $started['user_id'], $started['blog_id'] ) && get_current_user_id() === (int) $started['user_id']
-			&& Migration_Status::is_cancelled_for( (int) $started['blog_id'] );
+		$age   = time() - (int) $started['started_at'];
+		$retry = ! empty( $started['retry'] );
+		if ( $age > self::STARTED_TTL || ( $retry && $age > self::NOT_RUN_TTL ) ) {
+			self::forget();
+			return false;
+		}
 
-		$key_installed = empty( $started['retry'] ) && '' !== Key_Page::stored_key();
+		$mine   = isset( $started['user_id'] ) && get_current_user_id() === (int) $started['user_id'];
+		$key_in = ! $retry && '' !== Key_Page::stored_key();
+		if ( $key_in && ! $mine ) {
+			// Over for anyone else; the record stays for the user who started.
+			return false;
+		}
 
-		if ( $key_installed || time() - (int) $started['started_at'] > self::STARTED_TTL || $called_off ) {
+		$status = $mine ? Migration_Status::current() : null;
+		$state  = null === $status ? null : $status['state'];
+		$own    = null !== $status && isset( $started['blog_id'] ) && (int) $started['blog_id'] === $status['blog_id'];
+
+		$ended = ( $own && 'cancelled' === $state )
+			|| ( $own && ! $retry && in_array( $state, array( 'failed', 'completed' ), true ) )
+			|| ( $own && ! $retry && 'ready' === $state && $age > self::NOT_RUN_TTL )
+			|| ( $key_in && 'none' !== $state );
+
+		if ( $ended ) {
 			self::forget();
 			return false;
 		}
@@ -488,18 +519,22 @@ class Migration_Start {
 
 		$started = self::start();
 
-		// WordPress.com now names the new site, or still the one it had, and
-		// reports its migration: drop this request's answers and the stored
-		// status.
-		Continue_Url::forget();
-		Migration_Status::forget();
-
 		if ( is_wp_error( $started ) ) {
+			// WordPress.com may have started it anyway, as after a timeout, so
+			// the next request asks again. This one keeps the answers it has:
+			// asking again here could outlast the host's time limit.
+			delete_transient( Migration_Status::transient() );
 			return array(
 				'result' => self::is_retryable( $started ) ? 'failed' : 'refused',
 				'code'   => (string) $started->get_error_code(),
 			);
 		}
+
+		// WordPress.com now names the new site, or still the one it had, and
+		// reports its migration: drop this request's answers and the stored
+		// status.
+		Continue_Url::forget();
+		Migration_Status::forget();
 
 		// Answered with the failed migration: WordPress.com won't try it
 		// again, so the screen offers the key instead.
