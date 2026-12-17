@@ -1275,28 +1275,42 @@ function wpcom_migration_e2e_expect_start_holds( $step ) {
 	wpcom_migration_e2e_expect_equals( array( 'attention', true, false, true ), $view(), "$step (retry failed again)" );
 	wpcom_migration_e2e_expect_not_started( $step );
 
-	// WordPress.com hasn't caught up: no status, none, an older site's
-	// call-off or failure. The start holds, whatever key is stored, and the
-	// screen keeps following it.
+	// WordPress.com hasn't caught up: no status, or none. The start holds,
+	// whatever key is stored, up to STARTED_TTL, and the screen keeps
+	// following it.
 	Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
+	foreach ( array(
+		'no status' => array( array( 'code' => 'internal_server_error' ), 500 ),
+		'none'      => array( null, 200 ),
+	) as $case => $answer ) {
+		wpcom_migration_e2e_status( $answer[0], $answer[1] );
+		$record( 790, Migration_Start::NOT_RUN_TTL + 60 );
+		$data = Migration_Status::rest_status()->get_data();
+		wpcom_migration_e2e_expect_equals( array( 'started', true ), array( $data['screen'], $data['poll'] ), "$step ($case)" );
+		wpcom_migration_e2e_expect_equals( true, Migration_Start::is_started(), "$step ($case)" );
+	}
+
+	// Another site's call-off or failure holds it for up to NOT_RUN_TTL, the
+	// key notwithstanding, then the status shows as it is.
 	foreach ( array(
 		'older call-off' => array(
 			array(
 				'state' => 'cancelled',
 				'site'  => array( 'blog_id' => 1 ),
 			),
-			200,
+			'started',
+			'continue',
 		),
-		'no status'      => array( array( 'code' => 'internal_server_error' ), 500 ),
-		'none'           => array( null, 200 ),
-		'older failure'  => array( wpcom_migration_e2e_failed( 1 ), 200 ),
+		'older failure'  => array( wpcom_migration_e2e_failed( 1 ), 'attention', 'attention' ),
 	) as $case => $answer ) {
-		wpcom_migration_e2e_status( $answer[0], $answer[1] );
-		$record( 790, Migration_Start::NOT_RUN_TTL + 60 );
+		wpcom_migration_e2e_status( $answer[0] );
+		$record( 790, 60 );
 		$data = Migration_Status::rest_status()->get_data();
-		$want = 'older failure' === $case ? 'attention' : 'started';
-		wpcom_migration_e2e_expect_equals( array( $want, true ), array( $data['screen'], $data['poll'] ), "$step ($case)" );
+		wpcom_migration_e2e_expect_equals( array( $answer[1], true ), array( $data['screen'], $data['poll'] ), "$step ($case)" );
 		wpcom_migration_e2e_expect_equals( true, Migration_Start::is_started(), "$step ($case)" );
+		$record( 790, Migration_Start::NOT_RUN_TTL + 1 );
+		wpcom_migration_e2e_expect_equals( $answer[2], Migration_Status::rest_status()->get_data()['screen'], "$step ($case, held long)" );
+		wpcom_migration_e2e_expect_not_started( "$step ($case, held long)" );
 	}
 
 	// For anyone else, a stored key ends a plain start, and leaves the record.
@@ -1305,12 +1319,23 @@ function wpcom_migration_e2e_expect_start_holds( $step ) {
 	wpcom_migration_e2e_second_admin();
 	wpcom_migration_e2e_expect_equals( false, Migration_Start::is_started(), "$step (other admin, key)" );
 	wpcom_migration_e2e_expect_equals( true, is_array( get_option( Migration_Start::STARTED_OPTION ) ), "$step (other admin, key)" );
-	// Not a retry, which starts with the key stored.
-	$record( 791, 60, true );
-	wpcom_migration_e2e_expect_equals( true, Migration_Start::is_started(), "$step (other admin, retry)" );
 	Exporter::discard_credentials();
 	$record( 790, 60 );
 	wpcom_migration_e2e_expect_equals( true, Migration_Start::is_started(), "$step (other admin, no key)" );
+
+	// Another administrator's retry holds for them up to NOT_RUN_TTL, with
+	// the key stored, then they see the failure with Try again; the record
+	// stays for the user who retried.
+	Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
+	wpcom_migration_e2e_status( wpcom_migration_e2e_failed( 791 ) );
+	$record( 791, 60, true );
+	wpcom_migration_e2e_expect_equals( true, Migration_Start::is_started(), "$step (other admin, retry)" );
+	wpcom_migration_e2e_expect_equals( 'started', Migration_Status::rest_status()->get_data()['screen'], "$step (other admin, retry)" );
+	Exporter::discard_credentials();
+	$record( 791, Migration_Start::NOT_RUN_TTL + 1, true );
+	$data = Migration_Status::rest_status()->get_data();
+	wpcom_migration_e2e_expect_equals( array( 'attention', true ), array( $data['screen'], $data['can_retry'] ), "$step (other admin, retry held long)" );
+	wpcom_migration_e2e_expect_equals( true, is_array( get_option( Migration_Start::STARTED_OPTION ) ), "$step (other admin, retry held long)" );
 	wp_set_current_user( 1 );
 
 	// Whatever the status, no longer than STARTED_TTL.

@@ -151,8 +151,7 @@ class Screen_State {
 		// it runs, the screen still says it started. A retry's status stays
 		// failed until it runs.
 		$reported = $user_connected && Migration_Status::reports_migration() ? $current : null;
-		$not_run  = null !== $reported && Migration_Start::owns( $reported )
-			&& ( 'ready' === $reported['state'] || ( 'failed' === $reported['state'] && Migration_Start::is_retrying() ) );
+		$not_run  = null !== $reported && Migration_Start::holds_for( $reported );
 		$started  = $user_connected && Migration_Start::is_enabled() && Migration_Start::is_started();
 
 		if ( $started && ( null === $reported || $not_run ) ) {

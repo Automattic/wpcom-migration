@@ -357,18 +357,20 @@ class Migration_Start {
 	 * Whether a start from this site, by anyone, is under way. Never longer
 	 * than STARTED_TTL.
 	 *
-	 * For the user who started, only their status for the started site
-	 * counts. The start holds while that site is reported as not run yet:
-	 * ready, or for a retry, failed with the same started_at as before the
-	 * retry. It ends as soon as the site is reported in any other state, as a
-	 * failure with a newer started_at, or once it has stayed not run longer
-	 * than NOT_RUN_TTL. No status, none, a call-off WordPress.com can't tie to
-	 * the start, or another site's status means WordPress.com hasn't caught
-	 * up yet: it holds.
+	 * For the user who started, only their own status counts:
+	 *
+	 * - for the started site, the start holds while that site is reported as
+	 *   not run yet (see holds_for()), for up to NOT_RUN_TTL, and ends as soon
+	 *   as it's reported in any other state, as a failure with a newer
+	 *   started_at;
+	 * - for another site, it holds for up to NOT_RUN_TTL;
+	 * - with no status, none, or a call-off it can't tie to a site,
+	 *   WordPress.com hasn't caught up yet, and it holds.
 	 *
 	 * The status is each user's own, so anyone else can't read it. For them a
-	 * stored key ends a start that isn't a retry, leaving the record for the
-	 * user who started. A retry starts with the failed run's key stored.
+	 * stored key ends a start that isn't a retry, and a retry holds for up to
+	 * NOT_RUN_TTL, as it starts with the failed run's key stored. Either way
+	 * the record stays for the user who started.
 	 *
 	 * @return bool
 	 */
@@ -384,21 +386,17 @@ class Migration_Start {
 			return false;
 		}
 
-		$retry = ! empty( $started['retry'] );
 		if ( ! isset( $started['user_id'] ) || get_current_user_id() !== (int) $started['user_id'] ) {
-			return $retry || '' === Key_Page::stored_key();
+			return empty( $started['retry'] ) ? '' === Key_Page::stored_key() : $age <= self::NOT_RUN_TTL;
 		}
 
-		$status = self::started_site_status( $started );
-		if ( null === $status ) {
+		$status = Migration_Status::current();
+		$site   = null === $status ? 'unknown' : self::site_of( $started, $status );
+		if ( 'unknown' === $site ) {
 			return true;
 		}
 
-		$not_run = $retry
-			? 'failed' === $status['state'] && ( $started['failed_started_at'] ?? null ) === ( $status['started_at'] ?? null )
-			: 'ready' === $status['state'];
-
-		if ( $not_run && $age <= self::NOT_RUN_TTL ) {
+		if ( $age <= self::NOT_RUN_TTL && ( 'other' === $site || self::not_run( $started, $status ) ) ) {
 			return true;
 		}
 
@@ -407,24 +405,56 @@ class Migration_Start {
 	}
 
 	/**
-	 * The current user's status when it reports the site a start named: by
-	 * blog_id, or, when it named none, any site in a state other than none or
-	 * cancelled. Else null.
+	 * Whether a reported migration is the start under way's site, not run
+	 * yet: ready, or for a retry, failed with the same started_at as before
+	 * the retry. The screen shows such a start as started.
+	 *
+	 * @param array $status A status, as Migration_Status::current() gives it.
+	 * @return bool
+	 */
+	public static function holds_for( array $status ) {
+		$started = get_option( self::STARTED_OPTION );
+		return self::is_started() && 'own' === self::site_of( $started, $status ) && self::not_run( $started, $status );
+	}
+
+	/**
+	 * Which site a status reports, for a start: own (by blog_id, or, when
+	 * the start named none, any site WordPress.com reports), other, or
+	 * unknown (none, or a call-off it can't tie to a site).
 	 *
 	 * @param array $started The start's record.
-	 * @return array|null
+	 * @param array $status  A status, as Migration_Status::current() gives it.
+	 * @return string
 	 */
-	private static function started_site_status( array $started ) {
-		$status = Migration_Status::current();
-		if ( null === $status ) {
-			return null;
+	private static function site_of( array $started, array $status ) {
+		if ( 'none' === $status['state'] ) {
+			return 'unknown';
 		}
 
-		if ( isset( $started['blog_id'] ) ) {
-			return (int) $started['blog_id'] === $status['blog_id'] ? $status : null;
+		if ( ! isset( $started['blog_id'] ) ) {
+			return 'cancelled' === $status['state'] ? 'unknown' : 'own';
 		}
 
-		return in_array( $status['state'], array( 'none', 'cancelled' ), true ) ? null : $status;
+		if ( null === $status['blog_id'] ) {
+			return 'unknown';
+		}
+
+		return (int) $started['blog_id'] === $status['blog_id'] ? 'own' : 'other';
+	}
+
+	/**
+	 * Whether the started site's status says it hasn't run yet.
+	 *
+	 * @param array $started The start's record.
+	 * @param array $status  The started site's status.
+	 * @return bool
+	 */
+	private static function not_run( array $started, array $status ) {
+		if ( empty( $started['retry'] ) ) {
+			return 'ready' === $status['state'];
+		}
+
+		return 'failed' === $status['state'] && ( $started['failed_started_at'] ?? null ) === ( $status['started_at'] ?? null );
 	}
 
 	/**
@@ -437,16 +467,6 @@ class Migration_Start {
 	 */
 	public static function continue_url() {
 		return self::$failed_in_request ? Connect_Page::SITES_URL : Connect_Page::continue_url();
-	}
-
-	/**
-	 * Whether the start under way tried a failed migration again.
-	 *
-	 * @return bool
-	 */
-	public static function is_retrying() {
-		$started = get_option( self::STARTED_OPTION );
-		return self::is_started() && ! empty( $started['retry'] );
 	}
 
 	/**
