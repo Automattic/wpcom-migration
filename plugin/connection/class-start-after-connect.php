@@ -13,7 +13,8 @@ namespace Automattic\WPCOM_Migration;
  *
  * Only the button's nonced form post records the request; landing on the
  * screen never does. The record is per user and per site, lasts TTL, and the
- * return from WordPress.com consumes it whether or not a start follows. The
+ * return from WordPress.com consumes it whether or not a start follows. A
+ * connect that ends anywhere else drops it. The
  * start itself still goes through Migration_Start::attempt(), which checks
  * everything again.
  */
@@ -31,7 +32,7 @@ class Start_After_Connect {
 	 *
 	 * @var int
 	 */
-	const TTL = 30 * MINUTE_IN_SECONDS;
+	const TTL = 10 * MINUTE_IN_SECONDS;
 
 	/**
 	 * Whether this request is the return that consumed a fresh record.

@@ -192,6 +192,8 @@ class Connect_Page {
 		// An unregistered site has no authorization to retry, and sending it
 		// on would register it on an unnonced GET.
 		if ( ! Connection::is_site_connected() || Connection::is_user_connected() ) {
+			// Not the return URL: no start follows.
+			Start_After_Connect::forget();
 			wp_safe_redirect( self::page_url() );
 			exit;
 		}

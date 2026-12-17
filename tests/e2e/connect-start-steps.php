@@ -61,7 +61,8 @@ function wpcom_migration_e2e_connect_start_step( $step ) {
 			wpcom_migration_e2e_expect_contains( $html, 'Connect and migrate', $step );
 			wpcom_migration_e2e_expect_not_contains( $html, WPCOM_MIGRATION_E2E_PLAIN_CONNECT_FORM, $step );
 			wpcom_migration_e2e_expect_not_contains( $html, 'Connect to WordPress.com', $step );
-			wpcom_migration_e2e_expect_contains( $html, 'Connect this site to your WordPress.com account to start the migration.', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Connect this site to your WordPress.com account to set up your migration.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'then start the migration on WordPress.com', $step );
 			// The key stays the quiet way round it.
 			wpcom_migration_e2e_expect_contains( $html, 'Copy over the migration key instead.', $step );
 			wpcom_migration_e2e_expect_contains( $html, 'Use Migration Key Instead', $step );
@@ -252,6 +253,40 @@ function wpcom_migration_e2e_connect_start_step( $step ) {
 			wpcom_migration_e2e_expect_equals( array( 'progress', false ), array( $view['screen'], $view['start_after_connect'] ), $step );
 			wpcom_migration_e2e_expect_no_request( $step );
 			wpcom_migration_e2e_expect_requests( 'start', 0, $step );
+			break;
+
+		case 'return-ready':
+			// Set up into a live preview but not copying: its screen, no start.
+			wpcom_migration_e2e_expect_return_shows( $user_id, wpcom_migration_e2e_ready( WPCOM_MIGRATION_E2E_BLOG_ID_STARTED ), 'ready', $step );
+			break;
+
+		case 'return-failed':
+			wpcom_migration_e2e_expect_return_shows( $user_id, wpcom_migration_e2e_failed( WPCOM_MIGRATION_E2E_BLOG_ID_STARTED ), 'attention', $step );
+			break;
+
+		case 'return-assisted':
+			wpcom_migration_e2e_expect_return_shows( $user_id, wpcom_migration_e2e_ready( WPCOM_MIGRATION_E2E_BLOG_ID_STARTED, array( 'assisted' => true ) ), 'assisted', $step );
+			break;
+
+		case 'retry-connected':
+			// Connected, then sent back through WordPress.com's retry URL
+			// rather than the return URL: no start follows.
+			wpcom_migration_e2e_plug( $user_id );
+			Start_After_Connect::remember();
+			delete_option( 'wpcom_migration_e2e_last_redirect' );
+			wpcom_migration_e2e_calypso_retry(); // Redirects and exits.
+			throw new RuntimeException( "Step '$step': the retry should redirect." );
+
+		case 'assert-retry-connected':
+			wpcom_migration_e2e_expect_equals( Connect_Page::page_url(), get_option( 'wpcom_migration_e2e_last_redirect' ), $step );
+			wpcom_migration_e2e_expect_no_request( $step );
+			break;
+
+		case 'authorize-error-forgets':
+			// Authorizing failed on the site's side: the request goes too.
+			Start_After_Connect::remember();
+			do_action( 'jetpack_client_authorize_error', new WP_Error( 'e2e_denied', 'Denied.' ) );
+			wpcom_migration_e2e_expect_no_request( $step );
 			break;
 
 		case 'return-destination-waiting':
@@ -448,6 +483,31 @@ function wpcom_migration_e2e_load_screen( $step ) {
 		throw new RuntimeException( "Step '$step': the script should draw the screen." );
 	}
 	return Screen_State::current();
+}
+
+/**
+ * Comes back connected with a fresh request while WordPress.com reports a
+ * migration, and fails unless the request is spent, the status's screen
+ * shows, and nothing starts.
+ *
+ * @param int    $user_id The user.
+ * @param array  $status  The status WordPress.com reports.
+ * @param string $screen  The screen expected.
+ * @param string $step    Step name, for the message.
+ */
+function wpcom_migration_e2e_expect_return_shows( $user_id, array $status, $screen, $step ) {
+	wpcom_migration_e2e_status( $status );
+	wpcom_migration_e2e_back_connected( $user_id, time() );
+	$view = wpcom_migration_e2e_load_screen( $step );
+	$html = wpcom_migration_e2e_render_start_screen();
+	wpcom_migration_e2e_status( null );
+	wpcom_migration_e2e_expect_equals( array( $screen, false ), array( $view['screen'], $view['start_after_connect'] ), $step );
+	$preload = implode( "\n", (array) wp_scripts()->get_data( 'wp-api-fetch', 'after' ) );
+	wpcom_migration_e2e_expect_contains( $preload, '"screen":"' . $screen . '"', $step );
+	wpcom_migration_e2e_expect_contains( $preload, '"start_after_connect":false', $step );
+	wpcom_migration_e2e_expect_not_contains( $html, 'Connect and migrate', $step );
+	wpcom_migration_e2e_expect_no_request( $step );
+	wpcom_migration_e2e_expect_requests( 'start', 0, $step );
 }
 
 /**

@@ -335,7 +335,7 @@ class Settings_Page {
 			self::render_sentence( __( 'Keep this plugin active until the migration is done. We\'ll email you when it\'s finished.', 'wpcom-migration' ) );
 		} elseif ( $view['connect_start'] ) {
 			self::render_sentence( __( 'WordPress.com copies your posts, pages, media, themes, plugins, and settings into a free preview site. This site will stay online while we copy it.', 'wpcom-migration' ) );
-			self::render_sentence( __( 'Connect this site to your WordPress.com account to start the migration. Can\'t connect? Copy over the migration key instead.', 'wpcom-migration' ) );
+			self::render_sentence( __( 'Connect this site to your WordPress.com account to set up your migration. Can\'t connect? Copy over the migration key instead.', 'wpcom-migration' ) );
 		} else {
 			self::render_sentence( __( 'WordPress.com copies your posts, pages, media, themes, plugins, and settings. This site will stay online while we copy it.', 'wpcom-migration' ) );
 			self::render_sentence( __( 'Connect this site to your WordPress.com account, then start the migration on WordPress.com. Can\'t connect? Copy over the migration key instead.', 'wpcom-migration' ) );

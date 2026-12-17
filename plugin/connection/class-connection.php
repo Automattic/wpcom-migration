@@ -79,6 +79,9 @@ class Connection {
 	 * @param WP_Error $error The authorization error.
 	 */
 	public static function on_authorize_error( $error ) {
+		// The connect was abandoned: no start follows a later one.
+		Start_After_Connect::forget();
+
 		self::record_event(
 			'authorize_failed',
 			array( 'code' => is_wp_error( $error ) ? $error->get_error_code() : 'unknown' )
