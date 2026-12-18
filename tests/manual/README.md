@@ -36,7 +36,7 @@ Use the **Fake WP.com** menu in the admin bar, which only administrators see. **
 wp option update wpcom_migration_fake_scenario failed_live_preview
 ```
 
-Switching scenario clears the tool's own state and what the plugin stored: the status and destination answers and the record of a start. The next screen then asks again. The migration screen shows a notice, "Fake WordPress.com answers: <scenario>".
+Switching scenario clears the tool's own state and what the plugin stored: the status and destination answers, the record of a start, and the record that WordPress.com's start is switched off. The next screen then asks again. The migration screen shows a notice, "Fake WordPress.com answers: <scenario>".
 
 ## Scenarios
 
@@ -60,7 +60,7 @@ Switching scenario clears the tool's own state and what the plugin stored: the s
 | `preview_site_limit_reached`, `preview_site_unavailable`, `preview_site_blocked`, `preview_site_rate_limited`, `preview_site_busy`, `migration_plugin_start_in_progress` | Start: Migrate | `/start` refuses with that code and its HTTP status (409, 403, 403, 429, 409, 409) |
 | `start_timeout` | Start: Migrate | `/start` fails as a timeout |
 | `source_mismatch` | Old address | 403 on `/status`, 409 on `/start` |
-| `routes_disabled` | Set up on WordPress.com first | 503 `migration_plugin_routes_disabled` on `/status` and `/start` |
+| `routes_disabled` | Set up on WordPress.com first, as with the start off | 503 `migration_plugin_routes_disabled` on `/status` and `/start`. The plugin then shows the start-off screens for 5 minutes, without Migrate or the browser script, and asks nothing until then. Switching scenario clears that |
 | `status_error` | Set up on WordPress.com first | 500 on `/status` |
 
 The e2e scenario `fake-wpcom` checks each scenario's first screen from this table.

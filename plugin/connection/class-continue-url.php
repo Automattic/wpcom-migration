@@ -206,7 +206,7 @@ class Continue_Url {
 			$value['unmatched'] = true;
 			$ttl                = self::UNMATCHED_TTL;
 		} else {
-			$retry_after = Migration_Start::is_enabled() ? self::START_RETRY_AFTER : self::RETRY_AFTER;
+			$retry_after = Migration_Start::is_available() ? self::START_RETRY_AFTER : self::RETRY_AFTER;
 			$ttl         = null === $destination ? $retry_after : self::MATCHED_TTL;
 		}
 		set_transient( self::transient(), $value, $ttl );
@@ -224,7 +224,7 @@ class Continue_Url {
 		$path = add_query_arg( 'source_url', rawurlencode( home_url() ), '/migration-plugin/destination' );
 		$args = array(
 			'method'      => 'GET',
-			'timeout'     => Migration_Start::is_enabled() ? self::START_TIMEOUT : self::TIMEOUT,
+			'timeout'     => Migration_Start::is_available() ? self::START_TIMEOUT : self::TIMEOUT,
 			// Each hop gets its own timeout; the endpoint never redirects.
 			'redirection' => 0,
 		);

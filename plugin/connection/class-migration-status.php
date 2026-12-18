@@ -25,6 +25,10 @@ use WP_REST_Server;
  * the start. The screen's script, given no state, waits RETRY_AFTER before
  * asking again.
  *
+ * A 503 with Migration_Start::ROUTES_DISABLED_CODE means WordPress.com's start
+ * is switched off. Migration_Start records it for the site, and nothing is
+ * asked again until that record runs out.
+ *
  * A SOURCE_MISMATCH_CODE refusal means WordPress.com has an old address for
  * this site, as after a domain change. Where a start could be offered, the
  * screen says so and the script stops asking; elsewhere it counts as
@@ -208,13 +212,13 @@ class Migration_Status {
 	 * The current user's status of this site's migration: { state, assisted,
 	 * progress, error_code, finding_codes, connection_failed, started_at,
 	 * manage_url, blog_id, preview, domain, poll_after }, or null when unknown
-	 * or not asked for. Asked only while the start is on and the user is
-	 * connected.
+	 * or not asked for. Asked only while the start is available and the user
+	 * is connected.
 	 *
 	 * @return array|null
 	 */
 	public static function current() {
-		if ( ! Migration_Start::is_enabled() || ! Connection::is_user_connected() ) {
+		if ( ! Migration_Start::is_available() || ! Connection::is_user_connected() ) {
 			return null;
 		}
 
@@ -457,8 +461,10 @@ class Migration_Status {
 
 		$code = wp_remote_retrieve_response_code( $response );
 		if ( 200 !== $code ) {
-			$error = json_decode( wp_remote_retrieve_body( $response ), true );
-			return $code >= 400 && is_array( $error ) && isset( $error['code'] ) && self::SOURCE_MISMATCH_CODE === $error['code'] ? self::SOURCE_MISMATCH_CODE : null;
+			$error      = json_decode( wp_remote_retrieve_body( $response ), true );
+			$error_code = is_array( $error ) && isset( $error['code'] ) && is_string( $error['code'] ) ? $error['code'] : '';
+			Migration_Start::note_routes_disabled( $code, $error_code );
+			return $code >= 400 && self::SOURCE_MISMATCH_CODE === $error_code ? self::SOURCE_MISMATCH_CODE : null;
 		}
 
 		return self::trim( json_decode( wp_remote_retrieve_body( $response ), true ) );

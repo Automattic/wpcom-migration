@@ -25,11 +25,12 @@ use WP_Error;
  * a request it signs as the same user, and copies the site once the key is in
  * place.
  *
- * Off until the wpcom_migration_start_enabled filter turns it on. Even then,
- * can_start() decides, for the screen and the handler alike: a user who set
- * up their new site on WordPress.com, or pasted its key, migrates to it from
- * there, as before. can_retry() decides whether a failed migration may be
- * started again from here.
+ * Off until the wpcom_migration_start_enabled filter turns it on, and off for
+ * a while whenever WordPress.com answers that its start is switched off (see
+ * is_available()). Even then, can_start() decides, for the screen and the
+ * handler alike: a user who set up their new site on WordPress.com, or
+ * pasted its key, migrates to it from there, as before. can_retry() decides
+ * whether a failed migration may be started again from here.
  */
 class Migration_Start {
 
@@ -159,6 +160,37 @@ class Migration_Start {
 	const KEY_LINK_CODES = array( 'preview_site_unavailable', 'preview_site_blocked', Migration_Status::SOURCE_MISMATCH_CODE, self::RETRY_UNAVAILABLE_CODE );
 
 	/**
+	 * WordPress.com's code, with a 503, for a status or start while its start
+	 * is switched off.
+	 *
+	 * @var string
+	 */
+	const ROUTES_DISABLED_CODE = 'migration_plugin_routes_disabled';
+
+	/**
+	 * Transient, per site, set while WordPress.com's start is switched off.
+	 * The switch is WordPress.com's, for everyone, so it isn't per user.
+	 *
+	 * @var string
+	 */
+	const ROUTES_DISABLED_TRANSIENT = 'wpcom_migration_start_routes_disabled';
+
+	/**
+	 * Seconds the plugin trusts that answer before asking again.
+	 *
+	 * @var int
+	 */
+	const ROUTES_DISABLED_TTL = 5 * MINUTE_IN_SECONDS;
+
+	/**
+	 * Our result for a start WordPress.com has switched off. It has no
+	 * notice: the screen goes back to sending the user to WordPress.com.
+	 *
+	 * @var string
+	 */
+	const UNAVAILABLE_RESULT = 'unavailable';
+
+	/**
 	 * Whether a start failed in this request, after which it asks
 	 * WordPress.com nothing more.
 	 *
@@ -187,6 +219,45 @@ class Migration_Start {
 		 * @param bool $enabled Default false.
 		 */
 		return (bool) apply_filters( 'wpcom_migration_start_enabled', false );
+	}
+
+	/**
+	 * Whether WordPress.com offers the start: it hasn't answered in the last
+	 * ROUTES_DISABLED_TTL that its start is switched off. Reads only a
+	 * transient.
+	 *
+	 * @return bool
+	 */
+	public static function is_offered_by_wpcom() {
+		return false === get_transient( self::ROUTES_DISABLED_TRANSIENT );
+	}
+
+	/**
+	 * Whether the screens offer the start: is_enabled() and
+	 * is_offered_by_wpcom(). While it's false the plugin behaves as with the
+	 * start off, except that its REST routes stay registered.
+	 *
+	 * @return bool
+	 */
+	public static function is_available() {
+		return self::is_enabled() && self::is_offered_by_wpcom();
+	}
+
+	/**
+	 * Records an answer from WordPress.com, if it says its start is switched
+	 * off: a 503 with ROUTES_DISABLED_CODE.
+	 *
+	 * @param int    $http The HTTP status.
+	 * @param string $code The error code, or ''.
+	 * @return bool Whether it said so.
+	 */
+	public static function note_routes_disabled( $http, $code ) {
+		if ( 503 !== (int) $http || self::ROUTES_DISABLED_CODE !== $code ) {
+			return false;
+		}
+
+		set_transient( self::ROUTES_DISABLED_TRANSIENT, time(), self::ROUTES_DISABLED_TTL );
+		return true;
 	}
 
 	/**
@@ -343,12 +414,13 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether the start is on and the host verifies keys and certificates.
+	 * Whether the start is available and the host verifies keys and
+	 * certificates.
 	 *
 	 * @return bool
 	 */
 	private static function host_verifies() {
-		return self::is_enabled()
+		return self::is_available()
 			&& Utils::key_auth_required()
 			&& ! (int) \Jetpack_Options::get_option( 'fallback_no_verify_ssl_certs' );
 	}
@@ -504,12 +576,13 @@ class Migration_Start {
 	}
 
 	/**
-	 * Deletes the records of a start and of a spent retry. Runs on
-	 * deactivation.
+	 * Deletes the records of a start, of a spent retry and of WordPress.com's
+	 * start being switched off. Runs on deactivation.
 	 */
 	public static function forget_all() {
 		self::forget();
 		delete_option( self::RETRY_SPENT_OPTION );
+		delete_transient( self::ROUTES_DISABLED_TRANSIENT );
 	}
 
 	/**
@@ -518,7 +591,7 @@ class Migration_Start {
 	public function handle_start() {
 		$this->authorize();
 
-		if ( ! self::is_enabled() ) {
+		if ( ! self::is_available() ) {
 			wp_safe_redirect( Connect_Page::page_url() );
 			exit;
 		}
@@ -526,6 +599,13 @@ class Migration_Start {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- authorize() checked it.
 		$kind    = sanitize_key( wp_unslash( $_POST[ self::KIND_FIELD ] ?? '' ) );
 		$outcome = self::attempt( $kind );
+
+		// As with the start off: back to the screen, with no notice.
+		if ( self::UNAVAILABLE_RESULT === $outcome['result'] ) {
+			wp_safe_redirect( Connect_Page::page_url() );
+			exit;
+		}
+
 		self::redirect_with_notice( $outcome['result'], $outcome['code'] );
 	}
 
@@ -537,7 +617,8 @@ class Migration_Start {
 	 * @param string $kind 'retry' to try a failed migration again; anything
 	 *                     else starts one.
 	 * @return array { result, code }: result is started, not_connected,
-	 *               not_offered, failed (retry may help) or refused; code is
+	 *               not_offered, unavailable (WordPress.com's start is
+	 *               switched off), failed (retry may help) or refused; code is
 	 *               WordPress.com's error code for a failure, or
 	 *               RETRY_UNAVAILABLE_CODE when it won't try a failed one
 	 *               again, else ''.
@@ -546,6 +627,13 @@ class Migration_Start {
 		if ( ! Connection::is_user_connected() ) {
 			return array(
 				'result' => 'not_connected',
+				'code'   => '',
+			);
+		}
+
+		if ( ! self::is_offered_by_wpcom() ) {
+			return array(
+				'result' => self::UNAVAILABLE_RESULT,
 				'code'   => '',
 			);
 		}
@@ -562,14 +650,23 @@ class Migration_Start {
 		// the page at all, gets the screen as it is now, and says why.
 		$retry = 'retry' === $kind;
 		if ( $retry ? ! self::can_retry() : ! self::can_start() ) {
+			// The status may have just said WordPress.com's start is off.
 			return array(
-				'result' => 'not_offered',
+				'result' => self::is_offered_by_wpcom() ? 'not_offered' : self::UNAVAILABLE_RESULT,
 				'code'   => '',
 			);
 		}
 		$failed = $retry ? Migration_Status::current() : null;
 
 		$started = self::start();
+
+		if ( is_wp_error( $started ) && self::is_routes_disabled( $started ) ) {
+			// Nothing started. The screen goes back to the start off, quietly.
+			return array(
+				'result' => self::UNAVAILABLE_RESULT,
+				'code'   => '',
+			);
+		}
 
 		if ( is_wp_error( $started ) ) {
 			// WordPress.com may have started it anyway, as after a timeout, so
@@ -680,6 +777,18 @@ class Migration_Start {
 			'blog_id' => isset( $answer['site']['blog_id'] ) && is_int( $answer['site']['blog_id'] ) && $answer['site']['blog_id'] > 0 ? $answer['site']['blog_id'] : null,
 			'state'   => $answer['state'],
 		);
+	}
+
+	/**
+	 * Whether a start's error says WordPress.com's start is switched off, and
+	 * if so records it.
+	 *
+	 * @param WP_Error $error Why the start failed.
+	 * @return bool
+	 */
+	private static function is_routes_disabled( WP_Error $error ) {
+		$data = $error->get_error_data();
+		return self::note_routes_disabled( is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0, (string) $error->get_error_code() );
 	}
 
 	/**

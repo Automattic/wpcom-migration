@@ -688,3 +688,38 @@ describe( 'polling', () => {
 		expect( shown( container ) ).toBe( 'progress' );
 	} );
 } );
+
+describe( 'WordPress.com’s start switched off', () => {
+	const offAnswer = () =>
+		startAnswer( {
+			result: 'unavailable',
+			message: '',
+			type: '',
+			status: screenData( { screen: 'set_up', state: null } ),
+		} );
+
+	it( 'reloads once into the server’s screen when the start answers unavailable, with no notice', async () => {
+		serve( { start: [ answer( offAnswer() ) ] } );
+		const { container, screen } = draw( startScreen() );
+
+		await press( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) );
+
+		expect( browser.reload ).toHaveBeenCalledTimes( 1 );
+		expect( browser.assign ).not.toHaveBeenCalled();
+		expect( browser.submit ).not.toHaveBeenCalled();
+		expect( container.querySelector( '.components-notice' ) ).toBeNull();
+		await wait( 3600 );
+		expect( calls ).toHaveLength( 1 );
+	} );
+
+	it( 'reloads once, and asks no more, when a poll answers with the server’s screen', async () => {
+		serve( { status: [ answer( screenData( { screen: 'continue', state: null } ) ) ] } );
+		draw( progressScreen() );
+
+		await wait( 5 );
+		expect( browser.reload ).toHaveBeenCalledTimes( 1 );
+		await wait( 3600 );
+		expect( browser.reload ).toHaveBeenCalledTimes( 1 );
+		expect( statusCalls() ).toHaveLength( 1 );
+	} );
+} );

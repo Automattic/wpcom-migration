@@ -66,6 +66,7 @@ const WPCOM_MIGRATION_E2E_MS_STEPS = array(
 	'shop-screens-super-admin',
 	'shop-connect-enlists',
 	'shop-start-after-connect',
+	'shop-routes-disabled',
 	'shop-key-expiry',
 	'network-deactivation',
 );
@@ -470,6 +471,20 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			}
 			break;
 
+		case 'shop-routes-disabled':
+			// WordPress.com switching its start off, as the shop learns of it,
+			// leaves the main site asking for itself.
+			wpcom_migration_e2e_expect_shop( $step );
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			Migration_Start::note_routes_disabled( 503, Migration_Start::ROUTES_DISABLED_CODE );
+			switch_to_blog( get_main_site_id() );
+			$main_offered = Migration_Start::is_offered_by_wpcom();
+			restore_current_blog();
+			if ( Migration_Start::is_available() || ! $main_offered ) {
+				throw new RuntimeException( "Step '$step': only the shop should have the record." );
+			}
+			break;
+
 		case 'shop-key-expiry':
 			// The shop's key expiring leaves the main site's alone.
 			wpcom_migration_e2e_expect_shop( $step );
@@ -516,11 +531,13 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			}
 			restore_current_blog();
 
-			// Both sites have a start and a spent retry to forget.
+			// Both sites have a start, a spent retry and WordPress.com's
+			// switch to forget.
 			foreach ( array( get_main_site_id(), $shop_id ) as $site_id ) {
 				switch_to_blog( $site_id );
 				update_option( Migration_Start::STARTED_OPTION, array( 'started_at' => time() ), false );
 				update_option( Migration_Start::RETRY_SPENT_OPTION, 778, false );
+				Migration_Start::note_routes_disabled( 503, Migration_Start::ROUTES_DISABLED_CODE );
 				restore_current_blog();
 			}
 
@@ -543,7 +560,7 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 				$left = array();
 				// The upgrade marker stays until uninstall.
 				$options = array_diff( Exporter::GUARDED_OPTIONS, array( Exporter::META_UPGRADED_OPTION ) );
-				foreach ( array_merge( $options, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION, Migration_Start::STARTED_OPTION, Migration_Start::RETRY_SPENT_OPTION ) ) as $option ) {
+				foreach ( array_merge( $options, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION, Migration_Start::STARTED_OPTION, Migration_Start::RETRY_SPENT_OPTION, '_transient_' . Migration_Start::ROUTES_DISABLED_TRANSIENT ) ) as $option ) {
 					if ( false !== get_option( $option ) ) {
 						$left[] = $option;
 					}

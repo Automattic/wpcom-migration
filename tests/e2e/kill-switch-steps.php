@@ -1,0 +1,433 @@
+<?php
+/**
+ * E2E steps for WordPress.com switching its start off: a 503 with
+ * migration_plugin_routes_disabled on the status or the start. The plugin
+ * then shows the screens it shows with the start off, for a while, and asks
+ * nothing more until then. One step per runPHP call. Reuses the start,
+ * browser-drawn screen and "Connect and migrate" steps' helpers.
+ *
+ * @package wpcom-migration
+ */
+
+use Automattic\WPCOM_Migration\Connect_Page;
+use Automattic\WPCOM_Migration\Connection;
+use Automattic\WPCOM_Migration\Continue_Url;
+use Automattic\WPCOM_Migration\Migration_Screen;
+use Automattic\WPCOM_Migration\Migration_Start;
+use Automattic\WPCOM_Migration\Migration_Status;
+use Automattic\WPCOM_Migration\Start_After_Connect;
+use Automattic\WPCOM_Migration\Reprint\Exporter;
+use Automattic\WPCOM_Migration\Reprint\Screen_State;
+
+require_once __DIR__ . '/connect-start-steps.php';
+
+// The set_up screen's sentence, and the Migrate form's action field.
+const WPCOM_MIGRATION_E2E_KS_SET_UP  = 'set up your new site on WordPress.com first';
+const WPCOM_MIGRATION_E2E_KS_MIGRATE = 'value="' . Migration_Start::START_ACTION . '"';
+
+/**
+ * Runs one step.
+ *
+ * @param string $step Step name.
+ * @throws RuntimeException When an expectation fails.
+ */
+function wpcom_migration_e2e_kill_switch_step( $step ) {
+	require_once ABSPATH . 'wp-admin/includes/template.php';
+	require_once ABSPATH . 'wp-admin/includes/plugin.php';
+	require_once ABSPATH . 'wp-admin/includes/screen.php';
+
+	wp_set_current_user( 1 );
+	wpcom_migration_e2e_ks_start_on();
+
+	switch ( $step ) {
+		case 'equivalent':
+			wpcom_migration_e2e_ks_expect_equivalent( $step );
+			break;
+
+		case 'status-off':
+			// The 503 on the status: the start-off screen, drawn by the
+			// server, and the answer recorded for the site.
+			wpcom_migration_e2e_ks_forget();
+			wpcom_migration_e2e_ks_status_off();
+			$page = wpcom_migration_e2e_ks_load();
+			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+			wpcom_migration_e2e_ks_expect_start_off( $page, $step );
+			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
+			$left = (int) get_option( '_transient_timeout_' . Migration_Start::ROUTES_DISABLED_TRANSIENT ) - time();
+			if ( $left < Migration_Start::ROUTES_DISABLED_TTL - 10 || $left > Migration_Start::ROUTES_DISABLED_TTL ) {
+				throw new RuntimeException( "Step '$step': the record should last ROUTES_DISABLED_TTL, has $left seconds left." );
+			}
+
+			// The status route answers the same screen, known, so a script
+			// still open reloads into it.
+			$view = wpcom_migration_e2e_status_route( true )->get_data();
+			wpcom_migration_e2e_expect_equals( array( 'set_up', true, false, false ), array( $view['screen'], $view['known'], $view['poll'], $view['can_start'] ), $step );
+			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+			break;
+
+		case 'status-off-held':
+			// Within the period: no status request, from this user, the
+			// status route, a start or another administrator.
+			wpcom_migration_e2e_status( null );
+			$page = wpcom_migration_e2e_ks_load();
+			wpcom_migration_e2e_ks_expect_start_off( $page, $step );
+			wpcom_migration_e2e_expect_equals( 'set_up', wpcom_migration_e2e_status_route( true )->get_data()['screen'], $step );
+			wpcom_migration_e2e_expect_equals(
+				array(
+					'result' => Migration_Start::UNAVAILABLE_RESULT,
+					'code'   => '',
+				),
+				Migration_Start::attempt( 'start' ),
+				$step
+			);
+			wpcom_migration_e2e_second_admin();
+			wpcom_migration_e2e_ks_expect_start_off( wpcom_migration_e2e_ks_load(), $step );
+			wp_set_current_user( 1 );
+			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
+			wpcom_migration_e2e_expect_requests( 'start', 0, $step );
+
+			// Connecting doesn't clear it: the switch is WordPress.com's.
+			do_action( 'jetpack_user_authorized' );
+			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
+			break;
+
+		case 'status-off-expired':
+			// Once the record runs out, the next load asks again.
+			wpcom_migration_e2e_ks_expire();
+			wpcom_migration_e2e_status( null );
+			$page = wpcom_migration_e2e_ks_load();
+			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+			wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), $step );
+			wpcom_migration_e2e_expect_equals( 'start', $page['view']['screen'], $step );
+			wpcom_migration_e2e_expect_contains( $page['html'], WPCOM_MIGRATION_E2E_KS_MIGRATE, $step );
+			wpcom_migration_e2e_expect_equals( true, wp_script_is( Migration_Screen::SCRIPT_HANDLE, 'enqueued' ), $step );
+			break;
+
+		case 'other-admin-page':
+			// Another admin page asks WordPress.com nothing, record or not.
+			wpcom_migration_e2e_ks_forget();
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_reset_requests();
+			$GLOBALS['hook_suffix'] = 'index.php';
+			$_GET                   = array();
+			do_action( 'admin_menu' );
+			do_action( 'admin_init' );
+			do_action( 'admin_enqueue_scripts', 'index.php' );
+			ob_start();
+			do_action( 'admin_notices' );
+			ob_end_clean();
+			wpcom_migration_e2e_expect_equals( true, is_admin(), $step );
+			foreach ( array( 'status', 'destination', 'start' ) as $endpoint ) {
+				wpcom_migration_e2e_expect_requests( $endpoint, 0, $step );
+			}
+			break;
+
+		case 'not-the-switch':
+			// Only a 503 with the code is the switch: not a timeout, nor
+			// another 503, nor the code with another status.
+			$answers = array(
+				array( 'fail', 200 ),
+				array( wpcom_migration_e2e_ks_error( 'internal_server_error', 503 ), 503 ),
+				array( wpcom_migration_e2e_ks_error( Migration_Start::ROUTES_DISABLED_CODE, 500 ), 500 ),
+			);
+			foreach ( $answers as $answer ) {
+				wpcom_migration_e2e_ks_forget();
+				wpcom_migration_e2e_status( $answer[0], $answer[1] );
+				wpcom_migration_e2e_ks_load();
+				wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+				wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), $step );
+			}
+
+			// A timed-out start isn't the switch either.
+			wpcom_migration_e2e_status( null );
+			delete_option( 'wpcom_migration_e2e_start_status' );
+			update_option( 'wpcom_migration_e2e_start_response', 'fail' );
+			wpcom_migration_e2e_expect_equals( 'failed', Migration_Start::attempt( 'start' )['result'], $step );
+			delete_option( 'wpcom_migration_e2e_start_response' );
+			wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), $step );
+			break;
+
+		case 'start-off-route':
+			// The 503 on the start, through the route: no notice, the
+			// start-off screen, and the switch recorded.
+			wpcom_migration_e2e_ks_forget();
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_ks_start_off();
+			$data = wpcom_migration_e2e_expect_start_answer( Migration_Start::UNAVAILABLE_RESULT, '', $step );
+			wpcom_migration_e2e_expect_equals( array( '', '', array() ), array( $data['message'], $data['type'], $data['actions'] ), $step );
+			wpcom_migration_e2e_expect_equals( array( 'set_up', true, false ), array( $data['status']['screen'], $data['status']['known'], $data['status']['can_start'] ), $step );
+			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
+			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
+			wpcom_migration_e2e_expect_not_started( $step );
+
+			// Pressed again, from a page loaded before: nothing is asked.
+			wpcom_migration_e2e_expect_start_answer( Migration_Start::UNAVAILABLE_RESULT, '', $step );
+			wpcom_migration_e2e_expect_requests( 'start', 0, $step );
+			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
+			break;
+
+		case 'start-off-form':
+			wpcom_migration_e2e_ks_forget();
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_ks_start_off();
+			wpcom_migration_e2e_post_start(); // Redirects and exits.
+			throw new RuntimeException( "Step '$step': the handler should redirect." );
+
+		case 'start-off-form-check':
+			// Back to the screen with no notice, as with the start off.
+			wpcom_migration_e2e_expect_equals( Connect_Page::page_url(), get_option( 'wpcom_migration_e2e_last_redirect' ), $step );
+			wpcom_migration_e2e_expect_requests( 'start', 1, $step );
+			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
+			wpcom_migration_e2e_expect_not_started( $step );
+			$page = wpcom_migration_e2e_ks_load();
+			wpcom_migration_e2e_ks_expect_start_off( $page, $step );
+			wpcom_migration_e2e_expect_not_contains( $page['html'], 'class="notice', $step );
+			break;
+
+		case 'connect-start-hidden':
+			// An administrator who isn't connected gets "Connect and
+			// migrate" until any user's request records the switch.
+			wp_set_current_user( wpcom_migration_e2e_unconnected_admin() );
+			wpcom_migration_e2e_ks_forget();
+			wpcom_migration_e2e_reset_requests();
+			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_ks_load()['html'], WPCOM_MIGRATION_E2E_CONNECT_START_FORM, $step );
+			wpcom_migration_e2e_ks_record();
+			$page = wpcom_migration_e2e_ks_load();
+			wpcom_migration_e2e_expect_plain_connect( $page['html'], $step );
+			wpcom_migration_e2e_expect_contains( $page['html'], 'then start the migration on WordPress.com', $step );
+			wpcom_migration_e2e_expect_equals( false, $page['view']['connect_start'], $step );
+			foreach ( array( 'status', 'destination', 'start' ) as $endpoint ) {
+				wpcom_migration_e2e_expect_requests( $endpoint, 0, $step );
+			}
+			break;
+
+		case 'connect-start-press-off':
+			// A "Connect and migrate" form from a page loaded before the
+			// switch was recorded asks for no start.
+			$user_id = wpcom_migration_e2e_unconnected_admin();
+			wp_set_current_user( $user_id );
+			wpcom_migration_e2e_unplug( $user_id );
+			wpcom_migration_e2e_ks_record();
+			update_user_option( $user_id, Start_After_Connect::USER_OPTION, time() );
+			wpcom_migration_e2e_press(); // Redirects and exits.
+			throw new RuntimeException( "Step '$step': the handler should redirect." );
+
+		case 'connect-start-press-off-check':
+			wp_set_current_user( wpcom_migration_e2e_unconnected_admin() );
+			wpcom_migration_e2e_expect_no_request( $step );
+			break;
+
+		case 'connect-then-off':
+			// Pressed "Connect and migrate" while the switch was unknown, and
+			// back connected to a 503 on the status: the request is spent, and
+			// the start-off screen shows, with no error and no start.
+			$user_id = wpcom_migration_e2e_unconnected_admin();
+			wp_set_current_user( $user_id );
+			wpcom_migration_e2e_ks_forget();
+			wpcom_migration_e2e_ks_status_off();
+			wpcom_migration_e2e_back_connected( $user_id, time() );
+			wpcom_migration_e2e_expect_equals( false, get_option( 'wpcom_migration_e2e_last_redirect' ), $step );
+			wpcom_migration_e2e_expect_no_request( $step );
+			$page = wpcom_migration_e2e_ks_load();
+			wpcom_migration_e2e_ks_expect_start_off( $page, $step );
+			wpcom_migration_e2e_expect_equals( false, $page['view']['start_after_connect'], $step );
+			wpcom_migration_e2e_expect_not_contains( $page['html'], 'class="notice', $step );
+			wpcom_migration_e2e_expect_not_contains( $page['html'], 'Connect and migrate', $step );
+			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+			wpcom_migration_e2e_expect_requests( 'start', 0, $step );
+			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
+			wpcom_migration_e2e_unplug( $user_id );
+			break;
+
+		case 'disconnect-keeps':
+			// Disconnecting doesn't clear it either. Last: it disconnects.
+			wpcom_migration_e2e_ks_record();
+			add_filter( 'jetpack_connection_disconnect_site_wpcom', '__return_false' );
+			Connection::disconnect();
+			wpcom_migration_e2e_expect_equals( false, Connection::is_site_connected(), $step );
+			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
+			break;
+
+		default:
+			throw new RuntimeException( "Unknown step: $step" );
+	}
+}
+
+/**
+ * Turns the start on as a site owner gets it.
+ */
+function wpcom_migration_e2e_ks_start_on() {
+	add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+}
+
+/**
+ * Deletes the record of WordPress.com's switch.
+ */
+function wpcom_migration_e2e_ks_forget() {
+	delete_transient( Migration_Start::ROUTES_DISABLED_TRANSIENT );
+}
+
+/**
+ * Records WordPress.com's switch, as a 503 would.
+ */
+function wpcom_migration_e2e_ks_record() {
+	Migration_Start::note_routes_disabled( 503, Migration_Start::ROUTES_DISABLED_CODE );
+}
+
+/**
+ * Makes the record run out, as it would after ROUTES_DISABLED_TTL.
+ */
+function wpcom_migration_e2e_ks_expire() {
+	update_option( '_transient_timeout_' . Migration_Start::ROUTES_DISABLED_TRANSIENT, time() - 1, false );
+}
+
+/**
+ * A WordPress REST error body.
+ *
+ * @param string $code The error code.
+ * @param int    $http The HTTP status.
+ * @return array
+ */
+function wpcom_migration_e2e_ks_error( $code, $http ) {
+	return array(
+		'code'    => $code,
+		'message' => 'Faked error.',
+		'data'    => array( 'status' => $http ),
+	);
+}
+
+/**
+ * Sets the status endpoint to answer that WordPress.com's start is off.
+ */
+function wpcom_migration_e2e_ks_status_off() {
+	wpcom_migration_e2e_status( wpcom_migration_e2e_ks_error( Migration_Start::ROUTES_DISABLED_CODE, 503 ), 503 );
+}
+
+/**
+ * Sets the start endpoint to answer that WordPress.com's start is off.
+ */
+function wpcom_migration_e2e_ks_start_off() {
+	wpcom_migration_e2e_answer( 503, wpcom_migration_e2e_ks_error( Migration_Start::ROUTES_DISABLED_CODE, 503 ) );
+}
+
+/**
+ * Loads the screen as wp-admin does in one request: enqueues, then renders.
+ * Starts this request's answers afresh and resets the request counts.
+ *
+ * @return array { html, view, scripts, styles, preload, requests }.
+ */
+function wpcom_migration_e2e_ks_load() {
+	Migration_Status::forget();
+	Continue_Url::forget();
+	wpcom_migration_e2e_reset_requests();
+	wpcom_migration_e2e_reset_scripts();
+	wpcom_migration_e2e_enqueue_screen();
+	$html = wpcom_migration_e2e_render_connect_page();
+
+	return array(
+		'html'     => $html,
+		'view'     => Screen_State::current(),
+		'scripts'  => array_values( wp_scripts()->queue ),
+		'styles'   => array_values( wp_styles()->queue ),
+		'preload'  => implode( "\n", (array) wp_scripts()->get_data( 'wp-api-fetch', 'after' ) ),
+		'requests' => array(
+			'status'      => (int) get_option( 'wpcom_migration_e2e_status_requests' ),
+			'destination' => (int) get_option( 'wpcom_migration_e2e_destination_requests' ),
+			'start'       => (int) get_option( 'wpcom_migration_e2e_start_requests' ),
+		),
+	);
+}
+
+/**
+ * Fails unless a load is the set_up screen as the start-off one: drawn by
+ * the server, with no script, Migrate or line to reload.
+ *
+ * @param array  $page A load, from wpcom_migration_e2e_ks_load().
+ * @param string $step Step name, for the message.
+ */
+function wpcom_migration_e2e_ks_expect_start_off( array $page, $step ) {
+	wpcom_migration_e2e_expect_equals( array( 'set_up', false, false ), array( $page['view']['screen'], $page['view']['poll'], $page['view']['can_start'] ), $step );
+	wpcom_migration_e2e_expect_contains( $page['html'], WPCOM_MIGRATION_E2E_KS_SET_UP, $step );
+	wpcom_migration_e2e_expect_not_contains( $page['html'], WPCOM_MIGRATION_E2E_KS_MIGRATE, $step );
+	wpcom_migration_e2e_expect_not_contains( $page['html'], WPCOM_MIGRATION_E2E_CONTAINER, $step );
+	wpcom_migration_e2e_expect_not_contains( $page['html'], WPCOM_MIGRATION_E2E_RELOAD, $step );
+	wpcom_migration_e2e_expect_equals( array(), $page['scripts'], $step );
+	wpcom_migration_e2e_expect_not_contains( $page['preload'], 'createPreloadingMiddleware', $step );
+}
+
+/**
+ * Fails unless, for each screen before a migration, the page with the start
+ * on and WordPress.com's start switched off is the page with the start off:
+ * the same markup, scripts, styles and requests, apart from the one status
+ * request that learns of the switch.
+ *
+ * @param string $step Step name, for the message.
+ * @throws RuntimeException When they differ.
+ */
+function wpcom_migration_e2e_ks_expect_equivalent( $step ) {
+	$cases = array(
+		'set_up'           => '__return_null',
+		'continue-matched' => static function () {
+			wpcom_migration_e2e_destination( WPCOM_MIGRATION_E2E_MATCHED );
+		},
+		'continue-key'     => static function () {
+			Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
+		},
+		'connect'          => static function () {
+			wp_set_current_user( wpcom_migration_e2e_unconnected_admin() );
+		},
+		'key_added'        => static function () {
+			wp_set_current_user( wpcom_migration_e2e_unconnected_admin() );
+			Exporter::enroll_public_key( wpcom_migration_e2e_public_key() );
+		},
+	);
+
+	foreach ( $cases as $name => $setup ) {
+		$pages = array();
+		foreach ( array( 'off', 'switched-off', 'held' ) as $mode ) {
+			wp_set_current_user( 1 );
+			Exporter::discard_credentials();
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_ks_status_off();
+			remove_all_filters( 'wpcom_migration_start_enabled' );
+			if ( 'off' === $mode ) {
+				add_filter( 'wpcom_migration_start_enabled', '__return_false' );
+				wpcom_migration_e2e_ks_forget();
+			} else {
+				wpcom_migration_e2e_ks_start_on();
+				if ( 'switched-off' === $mode ) {
+					wpcom_migration_e2e_ks_forget();
+				}
+				// A user who isn't connected can't learn of the switch.
+				if ( in_array( $name, array( 'connect', 'key_added' ), true ) ) {
+					wpcom_migration_e2e_ks_record();
+				}
+			}
+			call_user_func( $setup );
+			$pages[ $mode ] = wpcom_migration_e2e_ks_load();
+		}
+
+		$connected = ! in_array( $name, array( 'connect', 'key_added' ), true );
+		wpcom_migration_e2e_expect_equals( 0, $pages['off']['requests']['status'], "$step: $name off" );
+		wpcom_migration_e2e_expect_equals( $connected ? 1 : 0, $pages['switched-off']['requests']['status'], "$step: $name switched off" );
+		wpcom_migration_e2e_expect_equals( 0, $pages['held']['requests']['status'], "$step: $name held" );
+		foreach ( array( 'switched-off', 'held' ) as $mode ) {
+			$pages[ $mode ]['requests']['status'] = 0;
+			foreach ( array( 'html', 'scripts', 'styles', 'preload', 'requests' ) as $part ) {
+				if ( $pages['off'][ $part ] !== $pages[ $mode ][ $part ] ) {
+					throw new RuntimeException( "Step '$step': $name, $mode: the $part should be as with the start off.\nOff: " . wp_json_encode( $pages['off'][ $part ] ) . "\n$mode: " . wp_json_encode( $pages[ $mode ][ $part ] ) );
+				}
+			}
+		}
+	}
+
+	wp_set_current_user( 1 );
+	Exporter::discard_credentials();
+	wpcom_migration_e2e_destination( null );
+	wpcom_migration_e2e_status( null );
+	wpcom_migration_e2e_ks_forget();
+	remove_all_filters( 'wpcom_migration_start_enabled' );
+	wpcom_migration_e2e_ks_start_on();
+}

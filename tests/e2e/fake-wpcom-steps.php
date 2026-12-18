@@ -90,6 +90,16 @@ function wpcom_migration_e2e_fake_wpcom_step( $step ) {
 			}
 			break;
 
+		case 'routes-disabled':
+			// The plugin remembers the switch until the scenario changes.
+			wpcom_migration_e2e_fake_switch( 'routes_disabled' );
+			wpcom_migration_e2e_fake_expect_screen( 'set_up', $step );
+			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
+			wpcom_migration_e2e_fake_switch( 'none' );
+			wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), $step );
+			wpcom_migration_e2e_fake_expect_screen( 'start', $step );
+			break;
+
 		case 'refused':
 			wpcom_migration_e2e_fake_switch( 'preview_site_limit_reached' );
 			wpcom_migration_e2e_fake_expect_screen( 'start', $step );
