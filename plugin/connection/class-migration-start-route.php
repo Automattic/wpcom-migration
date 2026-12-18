@@ -119,13 +119,13 @@ class Migration_Start_Route {
 
 	/**
 	 * Converts escaped HTML to one line of plain text. Links keep their
-	 * words; an external link's arrow icon goes.
+	 * words; an external link's new-tab marker goes.
 	 *
 	 * @param string $html Escaped HTML.
 	 * @return string
 	 */
 	private static function plain_text( $html ) {
-		$html = preg_replace( '#<span class="wpcom-migration-external-link__icon"[^>]*>.*?</span>#s', '', $html );
+		$html = preg_replace( '#<span class="(?:wpcom-migration-external-link__icon|screen-reader-text)"[^>]*>.*?</span>#s', '', $html );
 		return html_entity_decode( wp_strip_all_tags( $html, true ), ENT_QUOTES, 'UTF-8' );
 	}
 }

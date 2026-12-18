@@ -9,7 +9,6 @@
 namespace Automattic\WPCOM_Migration;
 
 use Automattic\Jetpack\Connection\Client;
-use Automattic\Jetpack\Connection\Plugin_Storage;
 use Automattic\WPCOM_Migration\Reprint\Access;
 use Automattic\WPCOM_Migration\Reprint\Key_Page;
 use Automattic\WPCOM_Migration\Reprint\Settings_Page;
@@ -65,26 +64,36 @@ class Migration_Start {
 	const CODE_QUERY_ARG = 'wpcom_migration_start_code';
 
 	/**
-	 * Option holding { user_id, started_at, blog_id, retry } once a start
-	 * from this site succeeded, until WordPress.com has installed the export
-	 * key (for a retry, until the status leaves failed) or STARTED_TTL has
-	 * passed. blog_id names the new site WordPress.com answered with, or is
-	 * null when it named none. retry says it tried a failed migration again.
-	 * While it holds, nobody may start again: not a
-	 * second press before WordPress.com names the new site, and not another
-	 * administrator, whose own start would replace the key.
+	 * Option holding { user_id, started_at, blog_id, retry, failed_started_at }
+	 * once a start from this site succeeded, until is_started() ends it.
+	 * started_at is when it was written. blog_id names the site WordPress.com
+	 * answered with, or is null when it named none. retry says it tried a
+	 * failed migration again, and failed_started_at is when that failed run
+	 * was queued, as the status said before the retry. While it holds, nobody
+	 * may start again: not a second press before WordPress.com names the new
+	 * site, and not another administrator, whose own start would replace the
+	 * key.
 	 *
 	 * @var string
 	 */
 	const STARTED_OPTION = 'wpcom_migration_start_started';
 
 	/**
-	 * Seconds a start holds off another without WordPress.com installing the
-	 * key, after which the start is taken to have gone nowhere.
+	 * Most seconds a start is held, whatever the status says.
 	 *
 	 * @var int
 	 */
 	const STARTED_TTL = 30 * MINUTE_IN_SECONDS;
+
+	/**
+	 * Most seconds a start is held while its site is reported as not run yet:
+	 * set up but not copying, or, for a retry, still the run that failed.
+	 * After that the screen shows the status as it is, with Start migration
+	 * or Try again.
+	 *
+	 * @var int
+	 */
+	const NOT_RUN_TTL = 5 * MINUTE_IN_SECONDS;
 
 	/**
 	 * Seconds the request may take. It creates a site on WordPress.com, which
@@ -99,7 +108,7 @@ class Migration_Start {
 	 *
 	 * @var string[]
 	 */
-	const RETRYABLE_CODES = array( 'source_not_ready', 'preview_site_busy', 'migration_plugin_start_in_progress', 'site_migration_already_in_progress', self::NOT_QUEUED_CODE );
+	const RETRYABLE_CODES = array( 'preview_site_busy', 'migration_plugin_start_in_progress', 'site_migration_already_in_progress', self::NOT_QUEUED_CODE );
 
 	/**
 	 * WordPress.com's code for a start that set up the preview site and the
@@ -148,6 +157,14 @@ class Migration_Start {
 	 * @var string[]
 	 */
 	const KEY_LINK_CODES = array( 'preview_site_unavailable', 'preview_site_blocked', Migration_Status::SOURCE_MISMATCH_CODE, self::RETRY_UNAVAILABLE_CODE );
+
+	/**
+	 * Whether a start failed in this request, after which it asks
+	 * WordPress.com nothing more.
+	 *
+	 * @var bool
+	 */
+	private static $failed_in_request = false;
 
 	/**
 	 * Registers the form handler.
@@ -283,11 +300,6 @@ class Migration_Start {
 		if ( self::is_retry_spent( $status['blog_id'] ) ) {
 			delete_option( self::RETRY_SPENT_OPTION );
 		}
-
-		// The retry has run: a later failure shows as one.
-		if ( self::is_retrying() && self::owns( $status ) ) {
-			self::forget();
-		}
 	}
 
 	/**
@@ -342,18 +354,23 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether a start from this site, by anyone, is under way: it succeeded,
-	 * and WordPress.com has neither installed the key since, nor reported to
-	 * the user who started it that the migration it began was called off, nor
-	 * taken longer than STARTED_TTL. Once the key is in place, the screen is
-	 * the one for a site whose key WordPress.com installed.
+	 * Whether a start from this site, by anyone, is under way. Never longer
+	 * than STARTED_TTL.
 	 *
-	 * A call-off counts only for the user who started, and only for the site
-	 * the start named: the status is each user's own, and may name an older
-	 * migration.
+	 * For the user who started, only their own status counts:
 	 *
-	 * A retry starts with the failed run's key stored, and WordPress.com may
-	 * install the same key again, so a key doesn't end it; note_status() does.
+	 * - for the started site, the start holds while that site is reported as
+	 *   not run yet (see holds_for()), for up to NOT_RUN_TTL, and ends as soon
+	 *   as it's reported in any other state, as a failure with a newer
+	 *   started_at;
+	 * - for another site, it holds for up to NOT_RUN_TTL;
+	 * - with no status, none, or a call-off it can't tie to a site,
+	 *   WordPress.com hasn't caught up yet, and it holds.
+	 *
+	 * The status is each user's own, so anyone else can't read it. For them a
+	 * stored key ends a start that isn't a retry, and a retry holds for up to
+	 * NOT_RUN_TTL, as it starts with the failed run's key stored. Either way
+	 * the record stays for the user who started.
 	 *
 	 * @return bool
 	 */
@@ -363,27 +380,93 @@ class Migration_Start {
 			return false;
 		}
 
-		$called_off = isset( $started['user_id'], $started['blog_id'] ) && get_current_user_id() === (int) $started['user_id']
-			&& Migration_Status::is_cancelled_for( (int) $started['blog_id'] );
-
-		$key_installed = empty( $started['retry'] ) && '' !== Key_Page::stored_key();
-
-		if ( $key_installed || time() - (int) $started['started_at'] > self::STARTED_TTL || $called_off ) {
+		$age = time() - (int) $started['started_at'];
+		if ( $age > self::STARTED_TTL ) {
 			self::forget();
 			return false;
 		}
 
-		return true;
+		if ( ! isset( $started['user_id'] ) || get_current_user_id() !== (int) $started['user_id'] ) {
+			return empty( $started['retry'] ) ? '' === Key_Page::stored_key() : $age <= self::NOT_RUN_TTL;
+		}
+
+		$status = Migration_Status::current();
+		$site   = null === $status ? 'unknown' : self::site_of( $started, $status );
+		if ( 'unknown' === $site ) {
+			return true;
+		}
+
+		if ( $age <= self::NOT_RUN_TTL && ( 'other' === $site || self::not_run( $started, $status ) ) ) {
+			return true;
+		}
+
+		self::forget();
+		return false;
 	}
 
 	/**
-	 * Whether the start under way tried a failed migration again.
+	 * Whether a reported migration is the start under way's site, not run
+	 * yet: ready, or for a retry, failed with the same started_at as before
+	 * the retry. The screen shows such a start as started.
 	 *
+	 * @param array $status A status, as Migration_Status::current() gives it.
 	 * @return bool
 	 */
-	public static function is_retrying() {
+	public static function holds_for( array $status ) {
 		$started = get_option( self::STARTED_OPTION );
-		return self::is_started() && ! empty( $started['retry'] );
+		return self::is_started() && 'own' === self::site_of( $started, $status ) && self::not_run( $started, $status );
+	}
+
+	/**
+	 * Which site a status reports, for a start: own (by blog_id, or, when
+	 * the start named none, any site WordPress.com reports), other, or
+	 * unknown (none, or a call-off it can't tie to a site).
+	 *
+	 * @param array $started The start's record.
+	 * @param array $status  A status, as Migration_Status::current() gives it.
+	 * @return string
+	 */
+	private static function site_of( array $started, array $status ) {
+		if ( 'none' === $status['state'] ) {
+			return 'unknown';
+		}
+
+		if ( ! isset( $started['blog_id'] ) ) {
+			return 'cancelled' === $status['state'] ? 'unknown' : 'own';
+		}
+
+		if ( null === $status['blog_id'] ) {
+			return 'unknown';
+		}
+
+		return (int) $started['blog_id'] === $status['blog_id'] ? 'own' : 'other';
+	}
+
+	/**
+	 * Whether the started site's status says it hasn't run yet.
+	 *
+	 * @param array $started The start's record.
+	 * @param array $status  The started site's status.
+	 * @return bool
+	 */
+	private static function not_run( array $started, array $status ) {
+		if ( empty( $started['retry'] ) ) {
+			return 'ready' === $status['state'];
+		}
+
+		return 'failed' === $status['state'] && ( $started['failed_started_at'] ?? null ) === ( $status['started_at'] ?? null );
+	}
+
+	/**
+	 * Where the screen's WordPress.com button leads when the status names no
+	 * site: where WordPress.com says the migration goes, except after a start
+	 * failed in this request, when asking it again could outlast the host's
+	 * time limit.
+	 *
+	 * @return string
+	 */
+	public static function continue_url() {
+		return self::$failed_in_request ? Connect_Page::SITES_URL : Connect_Page::continue_url();
 	}
 
 	/**
@@ -484,9 +567,22 @@ class Migration_Start {
 				'code'   => '',
 			);
 		}
-		$failed_blog_id = $retry ? Migration_Status::current()['blog_id'] : null;
+		$failed = $retry ? Migration_Status::current() : null;
 
 		$started = self::start();
+
+		if ( is_wp_error( $started ) ) {
+			// WordPress.com may have started it anyway, as after a timeout, so
+			// the next request asks again. This one keeps the answers it has,
+			// and asks nothing more: that could outlast the host's time limit.
+			delete_transient( Migration_Status::transient() );
+			delete_transient( Continue_Url::transient() );
+			self::$failed_in_request = true;
+			return array(
+				'result' => self::is_retryable( $started ) ? 'failed' : 'refused',
+				'code'   => (string) $started->get_error_code(),
+			);
+		}
 
 		// WordPress.com now names the new site, or still the one it had, and
 		// reports its migration: drop this request's answers and the stored
@@ -494,17 +590,10 @@ class Migration_Start {
 		Continue_Url::forget();
 		Migration_Status::forget();
 
-		if ( is_wp_error( $started ) ) {
-			return array(
-				'result' => self::is_retryable( $started ) ? 'failed' : 'refused',
-				'code'   => (string) $started->get_error_code(),
-			);
-		}
-
 		// Answered with the failed migration: WordPress.com won't try it
 		// again, so the screen offers the key instead.
 		if ( 'failed' === $started['state'] ) {
-			update_option( self::RETRY_SPENT_OPTION, (int) ( $started['blog_id'] ?? $failed_blog_id ), false );
+			update_option( self::RETRY_SPENT_OPTION, (int) ( $started['blog_id'] ?? ( $failed['blog_id'] ?? 0 ) ), false );
 			return array(
 				'result' => 'refused',
 				'code'   => self::RETRY_UNAVAILABLE_CODE,
@@ -514,10 +603,11 @@ class Migration_Start {
 		update_option(
 			self::STARTED_OPTION,
 			array(
-				'user_id'    => get_current_user_id(),
-				'started_at' => time(),
-				'blog_id'    => $started['blog_id'],
-				'retry'      => $retry,
+				'user_id'           => get_current_user_id(),
+				'started_at'        => time(),
+				'blog_id'           => $started['blog_id'] ?? ( $failed['blog_id'] ?? null ),
+				'retry'             => $retry,
+				'failed_started_at' => $failed['started_at'] ?? null,
 			),
 			false
 		);
@@ -572,13 +662,6 @@ class Migration_Start {
 
 		if ( $code >= 400 ) {
 			$error_code = is_array( $answer ) && isset( $answer['code'] ) && is_string( $answer['code'] ) ? sanitize_key( $answer['code'] ) : 'wpcom_http_' . $code;
-
-			if ( 'source_not_ready' === $error_code ) {
-				// WordPress.com doesn't know yet that this plugin is active,
-				// as right after it was installed. Tell it again; the next
-				// try finds it.
-				self::announce_plugin();
-			}
 
 			return new WP_Error( $error_code, '', array( 'status' => $code ) );
 		}
@@ -643,30 +726,21 @@ class Migration_Start {
 	}
 
 	/**
-	 * Tells WordPress.com which plugins use the connection: through Sync when
-	 * Jetpack runs it, else directly.
-	 */
-	private static function announce_plugin() {
-		Plugin_Storage::update_active_plugins_option();
-
-		// Jetpack Sync's own hook: it sends the list again.
-		do_action( 'jetpack_sync_unlock_sync_callable' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Jetpack's hook.
-	}
-
-	/**
 	 * Renders the form that starts the migration. The button disables itself
 	 * once pressed, so a second press doesn't post again.
 	 *
-	 * @param string $label What the button reads; '' for the start screen's
-	 *                      "Migrate to WordPress.com".
+	 * @param string $label     What the button reads; '' for the start screen's
+	 *                          "Migrate to WordPress.com".
+	 * @param string $kind      start, or retry to try a failed migration again.
+	 * @param bool   $secondary Whether the button is a secondary one.
 	 */
-	public static function render_start_button( $label = '' ) {
+	public static function render_start_button( $label = '', $kind = 'start', $secondary = false ) {
 		?>
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="this.querySelector( 'button' ).disabled = true;">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::START_ACTION ); ?>" />
-			<input type="hidden" name="<?php echo esc_attr( self::KIND_FIELD ); ?>" value="start" />
+			<input type="hidden" name="<?php echo esc_attr( self::KIND_FIELD ); ?>" value="<?php echo esc_attr( 'retry' === $kind ? 'retry' : 'start' ); ?>" />
 			<?php wp_nonce_field( self::START_ACTION ); ?>
-			<button type="submit" class="wpcom-migration-button">
+			<button type="submit" class="wpcom-migration-button<?php echo $secondary ? ' wpcom-migration-button--secondary' : ''; ?>">
 				<?php echo esc_html( '' !== $label ? $label : __( 'Migrate to WordPress.com', 'wpcom-migration' ) ); ?>
 			</button>
 		</form>

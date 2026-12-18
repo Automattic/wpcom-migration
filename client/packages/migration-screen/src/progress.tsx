@@ -102,7 +102,6 @@ export function Progress( { data, attempt }: { data: ScreenData; attempt: number
 						);
 					} ) }
 				</ol>
-				{ data.message && <p className="wpcom-migration-progress">{ data.message }</p> }
 			</div>
 			<Sentence>
 				{ data.into_preview

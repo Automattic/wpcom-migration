@@ -118,6 +118,21 @@ function wpcom_migration_e2e_fake_wpcom_step( $step ) {
 			wpcom_migration_e2e_expect_equals( false, Migration_Start::can_retry(), $step );
 			break;
 
+		case 'retry-refails':
+			// The failure in the plugin's own words, never WordPress.com's.
+			wpcom_migration_e2e_fake_switch( 'failed_retry_refails' );
+			$view = wpcom_migration_e2e_fake_expect_screen( 'attention', $step );
+			wpcom_migration_e2e_expect_equals( 'WordPress.com couldn\'t finish the migration. Error code: fake_copy_failed.', $view['error'], $step );
+			wpcom_migration_e2e_expect_equals( array( 'WordPress.com found a problem. Code: fake_large_table.' ), $view['findings'], $step );
+			wpcom_migration_e2e_expect_equals( true, $view['can_retry'], $step );
+
+			// Try again runs, and the status then reports a newer failure: it
+			// shows at once, not the started screen.
+			wpcom_migration_e2e_expect_equals( 'started', Migration_Start::attempt( 'retry' )['result'], $step );
+			wpcom_migration_e2e_fake_expect_screen( 'attention', $step );
+			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_started(), $step );
+			break;
+
 		case 'flow':
 			wpcom_migration_e2e_fake_switch( 'flow' );
 			wpcom_migration_e2e_fake_expect_screen( 'start', $step );
@@ -130,6 +145,10 @@ function wpcom_migration_e2e_fake_wpcom_step( $step ) {
 			Migration_Status::forget();
 			$status = Migration_Status::current();
 			wpcom_migration_e2e_expect_equals( array( 'running', 3 ), array( $status['state'], $status['progress']['step'] ), $step );
+			// The plugin's own step, and not WordPress.com's message.
+			$view = wpcom_migration_e2e_fake_expect_screen( 'progress', $step );
+			wpcom_migration_e2e_expect_equals( array( 3, 'Copying your site' ), array( $view['step'], $view['steps'][2] ), $step );
+			wpcom_migration_e2e_expect_not_contains( wpcom_migration_e2e_render_start_screen(), 'Copying your files and database', $step );
 			update_option( WPCOM_MIGRATION_FAKE_STARTED_OPTION, time() - 100, false );
 			Migration_Status::forget();
 			wpcom_migration_e2e_fake_expect_screen( 'preview', $step );

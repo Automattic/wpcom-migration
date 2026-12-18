@@ -140,26 +140,12 @@ class Migration_Status {
 	const LINK_HOSTS = array( 'wordpress.com', 'wpcomstaging.com' );
 
 	/**
-	 * Most steps the progress screen lists. More are more than a list can
-	 * show: the screen then shows steps of its own.
+	 * Most steps WordPress.com may list for their number to be used. With
+	 * more, the screen goes by the state alone.
 	 *
 	 * @var int
 	 */
 	const MAX_STEPS = 30;
-
-	/**
-	 * Most characters kept of a step's label.
-	 *
-	 * @var int
-	 */
-	const MAX_LABEL_LENGTH = 100;
-
-	/**
-	 * Most characters kept of a message: the progress message, or the error.
-	 *
-	 * @var int
-	 */
-	const MAX_MESSAGE_LENGTH = 300;
 
 	/**
 	 * The statuses looked up in this request, by site and user: an array, or
@@ -220,9 +206,10 @@ class Migration_Status {
 
 	/**
 	 * The current user's status of this site's migration: { state, assisted,
-	 * message, progress, error, findings, connection_failed, manage_url,
-	 * blog_id, preview, domain, poll_after }, or null when unknown or not
-	 * asked for. Asked only while the start is on and the user is connected.
+	 * progress, error_code, finding_codes, connection_failed, started_at,
+	 * manage_url, blog_id, preview, domain, poll_after }, or null when unknown
+	 * or not asked for. Asked only while the start is on and the user is
+	 * connected.
 	 *
 	 * @return array|null
 	 */
@@ -292,22 +279,10 @@ class Migration_Status {
 	}
 
 	/**
-	 * Whether WordPress.com reports, to the current user, that the migration
-	 * into a site was called off.
-	 *
-	 * @param int $blog_id The site on WordPress.com.
-	 * @return bool
-	 */
-	public static function is_cancelled_for( $blog_id ) {
-		$status = self::current();
-		return null !== $status && 'cancelled' === $status['state'] && $blog_id === $status['blog_id'];
-	}
-
-	/**
 	 * The status the progress screen shows: the current user's, when it is
 	 * being prepared or copied, or it is the start under way here set up and
 	 * waiting. Else null: the screen then shows a start's first step, with no
-	 * percent, message or link of its own. A status for another migration,
+	 * percent or link of its own. A status for another migration,
 	 * such as an older one called off, is never shown as this one's.
 	 *
 	 * The screen and the route both go by it, so they agree on what the
@@ -334,10 +309,11 @@ class Migration_Status {
 	 * percent is 0–100, or null when WordPress.com doesn't say; the bar then
 	 * shows the step alone.
 	 *
-	 * Uses WordPress.com's steps when given. Otherwise it shows the same four
-	 * steps, so the labels don't change when WordPress.com's arrive: step 1
-	 * until the migration runs, then step 2, where WordPress.com's run
-	 * begins, so the bar never goes back.
+	 * The labels are always the plugin's own four, translated. Before the
+	 * migration runs it is step 1, and once it runs at least step 2. When
+	 * WordPress.com numbers its own steps, its step is placed in proportion
+	 * among the four: step s of n is step 1 + floor( ( s - 1 ) * 4 / n ). The
+	 * bar never goes below the step the state alone gives.
 	 *
 	 * @param array|null $status A status, as current() gives it, or null when
 	 *                           unknown.
@@ -346,25 +322,22 @@ class Migration_Status {
 	public static function progress( $status ) {
 		$progress = null === $status ? null : $status['progress'];
 		$percent  = null === $progress ? null : $progress['percent'];
+		$steps    = array(
+			__( 'Creating your site', 'wpcom-migration' ),
+			__( 'Checking your site', 'wpcom-migration' ),
+			__( 'Copying your site', 'wpcom-migration' ),
+			__( 'Finishing up', 'wpcom-migration' ),
+		);
 
-		if ( null !== $progress && null !== $progress['steps'] ) {
-			return array(
-				'steps'   => $progress['steps'],
-				'step'    => $progress['step'],
-				'percent' => $percent,
-			);
+		$step = null !== $status && 'running' === $status['state'] ? 2 : 1;
+		// A status kept before counts were kept has none.
+		if ( null !== $progress && isset( $progress['count'], $progress['step'] ) ) {
+			$step = max( $step, 1 + intdiv( ( $progress['step'] - 1 ) * count( $steps ), $progress['count'] ) );
 		}
 
-		$state = null === $status ? 'none' : $status['state'];
-
 		return array(
-			'steps'   => array(
-				__( 'Creating your site', 'wpcom-migration' ),
-				__( 'Checking your site', 'wpcom-migration' ),
-				__( 'Copying your site', 'wpcom-migration' ),
-				__( 'Finishing up', 'wpcom-migration' ),
-			),
-			'step'    => 'running' === $state ? 2 : 1,
+			'steps'   => $steps,
+			'step'    => $step,
 			'percent' => $percent,
 		);
 	}
@@ -503,18 +476,21 @@ class Migration_Status {
 			return null;
 		}
 
-		// Every finding counts for the connection failure, labelled or not;
-		// up to ten labels are shown.
-		$findings          = array();
+		// Only codes are kept: the screen words them itself, translated.
+		// Every finding counts for the connection failure; up to ten are kept.
+		$finding_codes     = array();
 		$connection_failed = false;
 		if ( isset( $answer['findings'] ) && is_array( $answer['findings'] ) ) {
 			foreach ( $answer['findings'] as $finding ) {
-				if ( self::CONNECTION_FAILED_FINDING === self::text( $finding, 'code' ) ) {
+				if ( ! is_array( $finding ) ) {
+					continue;
+				}
+				$code = self::code( $finding );
+				if ( self::CONNECTION_FAILED_FINDING === $code ) {
 					$connection_failed = true;
 				}
-				$label = self::text( $finding, 'label' );
-				if ( '' !== $label && count( $findings ) < 10 ) {
-					$findings[] = $label;
+				if ( count( $finding_codes ) < 10 ) {
+					$finding_codes[] = $code;
 				}
 			}
 		}
@@ -540,15 +516,20 @@ class Migration_Status {
 			? max( self::MIN_TTL, min( self::MAX_TTL, $answer['poll_after'] ) )
 			: null;
 
+		$error_code = isset( $answer['error'] ) && is_array( $answer['error'] ) ? self::code( $answer['error'] ) : null;
+		$started_at = '' === self::text( $answer, 'started_at' ) ? false : strtotime( self::text( $answer, 'started_at' ) );
+
 		return array(
 			'state'             => $answer['state'],
 			// Only a true bool counts.
 			'assisted'          => isset( $answer['assisted'] ) && true === $answer['assisted'],
-			'message'           => self::text( $answer['progress'] ?? null, 'message', self::MAX_MESSAGE_LENGTH ),
 			'progress'          => self::trim_progress( $answer['progress'] ?? null ),
-			'error'             => self::text( $answer['error'] ?? null, 'message', self::MAX_MESSAGE_LENGTH ),
-			'findings'          => $findings,
-			'connection_failed' => $connection_failed,
+			// null for no error, '' for one without a code.
+			'error_code'        => $error_code,
+			'finding_codes'     => $finding_codes,
+			'connection_failed' => $connection_failed || self::CONNECTION_FAILED_FINDING === $error_code,
+			// When this run was queued; a retry that ran gets a newer one.
+			'started_at'        => false === $started_at ? null : $started_at,
 			'manage_url'        => self::link( $answer['site'] ?? null, 'manage_url' ),
 			'blog_id'           => isset( $answer['site']['blog_id'] ) && is_int( $answer['site']['blog_id'] ) ? $answer['site']['blog_id'] : null,
 			'preview'           => $preview,
@@ -558,10 +539,11 @@ class Migration_Status {
 	}
 
 	/**
-	 * Keeps the progress bar's fields: { percent, step, steps }. percent is
-	 * an integer clamped to 0–100, or null. steps are the labels, kept with
-	 * step only when step is one of them and there are at most MAX_STEPS;
-	 * else both are null.
+	 * Keeps the progress bar's numbers: { percent, step, count }. percent is
+	 * an integer clamped to 0–100, or null. count is how many steps
+	 * WordPress.com lists, at most MAX_STEPS, and step the current one; both
+	 * are null unless step is one of them. Their labels are English only, so
+	 * they aren't kept.
 	 *
 	 * @param mixed $progress The answer's progress.
 	 * @return array|null Null when the answer has none.
@@ -575,30 +557,17 @@ class Migration_Status {
 			? max( 0, min( 100, $progress['percent'] ) )
 			: null;
 
-		$steps = array();
-		if ( isset( $progress['steps'] ) && is_array( $progress['steps'] ) && count( $progress['steps'] ) <= self::MAX_STEPS ) {
-			foreach ( $progress['steps'] as $step ) {
-				$label = self::text( $step, 'label', self::MAX_LABEL_LENGTH );
-				if ( '' === $label ) {
-					// A step without a label can't be shown, nor the ones
-					// counted after it.
-					$steps = array();
-					break;
-				}
-				$steps[] = $label;
-			}
-		}
-
-		$step = isset( $progress['step'] ) && is_int( $progress['step'] ) ? $progress['step'] : 0;
-		if ( array() === $steps || $step < 1 || $step > count( $steps ) ) {
-			$steps = null;
+		$count = isset( $progress['steps'] ) && is_array( $progress['steps'] ) && count( $progress['steps'] ) <= self::MAX_STEPS ? count( $progress['steps'] ) : 0;
+		$step  = isset( $progress['step'] ) && is_int( $progress['step'] ) ? $progress['step'] : 0;
+		if ( $step < 1 || $step > $count ) {
+			$count = null;
 			$step  = null;
 		}
 
 		return array(
 			'percent' => $percent,
 			'step'    => $step,
-			'steps'   => $steps,
+			'count'   => $count,
 		);
 	}
 
@@ -627,6 +596,17 @@ class Migration_Status {
 		}
 
 		return $text;
+	}
+
+	/**
+	 * A code field, such as an error's or a finding's, as a key, or '' when
+	 * missing.
+	 *
+	 * @param array $fields The fields.
+	 * @return string
+	 */
+	private static function code( array $fields ) {
+		return isset( $fields['code'] ) && is_string( $fields['code'] ) ? sanitize_key( substr( $fields['code'], 0, 64 ) ) : '';
 	}
 
 	/**

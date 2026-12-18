@@ -10,7 +10,6 @@ export const CONTINUE_URL = 'https://wordpress.com/sites';
 export function screenData( overrides: Partial< ScreenData > = {} ): ScreenData & { screen: DrawnScreen } {
 	const base: ScreenData = {
 		state: 'none',
-		message: '',
 		started: false,
 		assisted: false,
 		source_mismatch: false,

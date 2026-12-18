@@ -39,6 +39,10 @@
 		},
 		{
 			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/fake-wpcom-steps.php'; wpcom_migration_e2e_fake_wpcom_step( 'retry-refails' );"
+		},
+		{
+			"step": "runPHP",
 			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/fake-wpcom-steps.php'; wpcom_migration_e2e_fake_wpcom_step( 'flow' );"
 		}
 	]

@@ -26,6 +26,8 @@ The site also needs:
 
 It answers only `POST wpcom/v2/migration-plugin/start`, `GET .../status` and `GET .../destination`. Every other request goes through, including the Jetpack connection. Faked runs never install a key on the site or export anything: nothing on WordPress.com is involved.
 
+The answers carry English messages and labels, as WordPress.com's do, but the screens never show them. They show the plugin's own translated wording, from the codes and step numbers alone.
+
 ## Choosing a scenario
 
 Use the **Fake WP.com** menu in the admin bar, which only administrators see. **Restart** starts the current scenario again. Or use WP-CLI:
@@ -50,7 +52,7 @@ Switching scenario clears the tool's own state and what the plugin stored: the s
 | `not_queued` | Ready, with Start migration | 503 `site_migration_not_queued` |
 | `failed_live_preview` | Needs attention, with Try again | 200 with the new attempt, then running and completed |
 | `failed_retry_spent` | Needs attention, with Try again | 200 with `state: failed`, so no retry is left |
-| `failed_retry_refails` | Needs attention, with Try again | 200 running, then `/status` reports failed with a newer `started_at` |
+| `failed_retry_refails` | Needs attention, with Try again | 200 running, then `/status` reports failed with a newer `started_at`, so the failure shows again at once |
 | `assisted_failed`, `assisted_ready` | The migration team has it | |
 | `assisted_completed` | Preview your site | |
 | `preview_expired` | Preview expired | |

@@ -7,7 +7,6 @@
 
 namespace Automattic\WPCOM_Migration\Reprint;
 
-use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Connection;
 use Automattic\WPCOM_Migration\Continue_Url;
 use Automattic\WPCOM_Migration\Migration_Start;
@@ -53,7 +52,6 @@ class Screen_State {
 	public static function current( $with_connection = true ) {
 		$view = array(
 			'state'               => null,
-			'message'             => '',
 			'started'             => false,
 			'assisted'            => null,
 			'source_mismatch'     => false,
@@ -112,7 +110,6 @@ class Screen_State {
 			$progress = Migration_Status::progress( $shown );
 
 			$view['state']           = null === $current ? null : $current['state'];
-			$view['message']         = null === $shown ? '' : $shown['message'];
 			$view['started']         = $user_connected && Migration_Start::is_started();
 			$view['assisted']        = null === $current ? null : Migration_Status::is_assisted( $current );
 			$view['source_mismatch'] = Migration_Start::shows_source_mismatch();
@@ -154,8 +151,7 @@ class Screen_State {
 		// it runs, the screen still says it started. A retry's status stays
 		// failed until it runs.
 		$reported = $user_connected && Migration_Status::reports_migration() ? $current : null;
-		$not_run  = null !== $reported && Migration_Start::owns( $reported )
-			&& ( 'ready' === $reported['state'] || ( 'failed' === $reported['state'] && Migration_Start::is_retrying() ) );
+		$not_run  = null !== $reported && Migration_Start::holds_for( $reported );
 		$started  = $user_connected && Migration_Start::is_enabled() && Migration_Start::is_started();
 
 		if ( $started && ( null === $reported || $not_run ) ) {
@@ -239,8 +235,8 @@ class Screen_State {
 
 		if ( 'started' === $screen || 'progress' === $screen ) {
 			$shown                   = 'started' === $screen ? Migration_Status::shown() : $current;
-			$view['links']['follow'] = null !== $shown && '' !== $shown['manage_url'] ? $shown['manage_url'] : esc_url_raw( Connect_Page::continue_url() );
-			$view['into_preview']    = 'started' === $screen || Migration_Start::owns( $current );
+			$view['links']['follow'] = null !== $shown && '' !== $shown['manage_url'] ? $shown['manage_url'] : esc_url_raw( Migration_Start::continue_url() );
+			$view['into_preview']    = 'started' === $screen || Migration_Start::owns( $current ) || null !== $current['preview'];
 			// Until it runs, the key is how to go on if WordPress.com can't
 			// install it.
 			$view['key']['link'] = 'started' === $screen;
@@ -248,7 +244,7 @@ class Screen_State {
 		}
 
 		if ( null !== $current && in_array( $screen, array( 'ready', 'attention', 'expired', 'preview', 'kept', 'completed' ), true ) ) {
-			$view['links']['continue'] = '' !== $current['manage_url'] ? $current['manage_url'] : esc_url_raw( Connect_Page::continue_url() );
+			$view['links']['continue'] = '' !== $current['manage_url'] ? $current['manage_url'] : esc_url_raw( Migration_Start::continue_url() );
 			$offer_key                 = 'ready' === $screen;
 
 			if ( 'ready' === $screen ) {
@@ -262,8 +258,8 @@ class Screen_State {
 					$offer_key           = false;
 				}
 			} elseif ( 'attention' === $screen ) {
-				$view['error']             = $current['error'];
-				$view['findings']          = $current['findings'];
+				$view['error']             = self::error_text( $current );
+				$view['findings']          = self::finding_texts( $current );
 				$view['connection_failed'] = $current['connection_failed'];
 				$offer_key                 = $current['connection_failed'];
 				// A failed migration can go on with the key, so link it
@@ -311,6 +307,56 @@ class Screen_State {
 		}
 
 		return $view;
+	}
+
+	/**
+	 * The plugin's words for the error a status reports, by its code, or ''
+	 * for none. WordPress.com's own message is English only, so it isn't
+	 * shown. A connection failure has its own sentence on the screen.
+	 *
+	 * @param array $status The status.
+	 * @return string Plain text.
+	 */
+	private static function error_text( array $status ) {
+		// A status stored before codes were kept has none.
+		$code = $status['error_code'] ?? null;
+		if ( null === $code || Migration_Status::CONNECTION_FAILED_FINDING === $code ) {
+			return '';
+		}
+
+		$text = 'paused' === $status['state']
+			? __( 'WordPress.com paused the migration.', 'wpcom-migration' )
+			: __( 'WordPress.com couldn\'t finish the migration.', 'wpcom-migration' );
+		if ( '' === $code ) {
+			return $text;
+		}
+
+		/* translators: %s: error code. */
+		return $text . ' ' . sprintf( Settings_Page::checked_format( __( 'Error code: %s.', 'wpcom-migration' ), 'Error code: %s.', 1 ), $code );
+	}
+
+	/**
+	 * The plugin's words for each finding a status reports, by its code. The
+	 * connection failure is left out: the screen explains it on its own.
+	 *
+	 * @param array $status The status.
+	 * @return string[] Plain text.
+	 */
+	private static function finding_texts( array $status ) {
+		$texts = array();
+		foreach ( $status['finding_codes'] ?? array() as $code ) {
+			if ( Migration_Status::CONNECTION_FAILED_FINDING === $code ) {
+				continue;
+			}
+			if ( '' === $code ) {
+				$texts[] = __( 'WordPress.com found a problem.', 'wpcom-migration' );
+				continue;
+			}
+			/* translators: %s: a code WordPress.com gives the problem. */
+			$texts[] = sprintf( Settings_Page::checked_format( __( 'WordPress.com found a problem. Code: %s.', 'wpcom-migration' ), 'WordPress.com found a problem. Code: %s.', 1 ), $code );
+		}
+
+		return array_values( array_unique( $texts ) );
 	}
 
 	/**

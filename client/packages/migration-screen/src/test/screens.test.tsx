@@ -39,16 +39,29 @@ describe( 'Screen', () => {
 		expect( screen.getByText( /ready to preview/ ) ).toBeTruthy();
 	} );
 
-	it( 'progress: the percent, the steps and the message as text', () => {
-		const { container, screen } = draw( progressScreen( { percent: 42, message: 'Copying <uploads> & more', into_preview: false } ) );
+	it( 'progress: the percent and the steps', () => {
+		const { container, screen } = draw( progressScreen( { percent: 42, into_preview: false } ) );
 		const bar = screen.getByRole( 'progressbar' );
 		expect( bar.getAttribute( 'aria-valuenow' ) ).toBe( '42' );
 		expect( bar.getAttribute( 'aria-valuetext' ) ).toBe( '42% · Step 2 of 4: Checking your site' );
 		expect( ( container.querySelector( '.wpcom-migration-progress-bar__fill' ) as HTMLElement ).style.width ).toBe( '42%' );
 		expect( container.querySelectorAll( '.is-done' ) ).toHaveLength( 1 );
-		expect( screen.getByText( 'Copying <uploads> & more' ) ).toBeTruthy();
 		expect( screen.getByText( /when it’s finished/ ) ).toBeTruthy();
 		expect( screen.queryByText( 'Add Migration Key' ) ).toBeNull();
+	} );
+
+	it( 'progress: shows no message of WordPress.com’s own', () => {
+		const { container } = draw( progressScreen() );
+		expect( container.querySelector( '.wpcom-migration-progress' ) ).toBeNull();
+	} );
+
+	it( 'says in words, not with a label on the arrow, that a link opens a new tab', () => {
+		const { container } = draw( progressScreen() );
+		const external = container.querySelector( '.wpcom-migration-external-link' ) as HTMLElement;
+		expect( external.querySelector( '.screen-reader-text' )?.textContent ).toBe( ' (opens in a new tab)' );
+		const icon = external.querySelector( '.wpcom-migration-external-link__icon' ) as HTMLElement;
+		expect( icon.getAttribute( 'aria-hidden' ) ).toBe( 'true' );
+		expect( icon.hasAttribute( 'aria-label' ) ).toBe( false );
 	} );
 
 	it( 'progress without a percent: the middle of the step, pulsing', () => {
