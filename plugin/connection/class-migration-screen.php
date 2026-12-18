@@ -11,8 +11,8 @@ use Automattic\WPCOM_Migration\Reprint\Access;
 
 /**
  * Registers and enqueues the screen's script, with the status route's answer
- * preloaded, while the start is on. The wpcom_migration_async_screen filter,
- * on by default, can turn it off.
+ * preloaded, while the start is available. The wpcom_migration_async_screen
+ * filter, on by default, can turn it off.
  *
  * The server still renders the screen inside the script's container, so
  * anyone whose browser can't run the script keeps a working screen.
@@ -81,15 +81,15 @@ class Migration_Screen {
 	}
 
 	/**
-	 * Whether the script draws the screen: the start is on, the filter hasn't
-	 * turned it off, WordPress can load the script, and the user may migrate
-	 * and is connected. Unconnected users get the server's screen, which has
-	 * the connect screens.
+	 * Whether the script draws the screen: the start is available, the filter
+	 * hasn't turned it off, WordPress can load the script, and the user may
+	 * migrate and is connected. Unconnected users get the server's screen,
+	 * which has the connect screens.
 	 *
 	 * @return bool
 	 */
 	public static function is_active() {
-		if ( ! Migration_Start::is_enabled() || ! Access::can_migrate() || ! Connection::is_user_connected() ) {
+		if ( ! Migration_Start::is_available() || ! Access::can_migrate() || ! Connection::is_user_connected() ) {
 			return false;
 		}
 
@@ -100,7 +100,14 @@ class Migration_Screen {
 		 *
 		 * @param bool $active Default true.
 		 */
-		return (bool) apply_filters( 'wpcom_migration_async_screen', true ) && self::can_load();
+		if ( ! apply_filters( 'wpcom_migration_async_screen', true ) || ! self::can_load() ) {
+			return false;
+		}
+
+		// The screen needs the status anyway, and it may say WordPress.com's
+		// start is switched off: the server then draws the screen.
+		Migration_Status::current();
+		return Migration_Start::is_offered_by_wpcom();
 	}
 
 	/**

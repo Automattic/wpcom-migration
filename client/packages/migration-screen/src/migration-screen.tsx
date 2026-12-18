@@ -19,6 +19,12 @@ const NOTICE_QUERY_ARG = 'wpcom_migration_start_notice';
 const CODE_QUERY_ARG = 'wpcom_migration_start_code';
 
 /**
+ * The start's result while WordPress.com's start is switched off. Mirrors
+ * Migration_Start::UNAVAILABLE_RESULT.
+ */
+export const UNAVAILABLE_RESULT = 'unavailable';
+
+/**
  * Leaving the page, kept apart so tests can watch it.
  */
 export const browser = {
@@ -59,6 +65,8 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 			if ( ! answer || answer.known !== true ) {
 				return answer?.poll_after ?? latest.current.poll_after;
 			}
+			// Such as after WordPress.com's start was switched off. The server
+			// then draws the screen, and enqueues no script, so this happens once.
 			if ( ! isDrawn( answer.screen ) ) {
 				browser.reload();
 				return null;
@@ -159,7 +167,9 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 
 		const answer = outcome.data;
 		const status = answer.status;
-		if ( ! status || ! isDrawn( status.screen ) ) {
+		// WordPress.com's start is switched off: the server draws the screen
+		// it shows instead, with the notice, and loads no script.
+		if ( ! status || ! isDrawn( status.screen ) || answer.result === UNAVAILABLE_RESULT ) {
 			// The server draws that screen, with the notice.
 			const url = new URL( window.location.href );
 			url.searchParams.set( NOTICE_QUERY_ARG, answer.result );

@@ -71,6 +71,7 @@ function wpcom_migration_fake_scenarios() {
 	$scenarios['start_timeout']   = array( 'Migrate refused', 'Migrate times out' );
 	$scenarios['source_mismatch'] = array( 'Errors', '403 migration_plugin_source_mismatch on the status' );
 	$scenarios['routes_disabled'] = array( 'Errors', '503 migration_plugin_routes_disabled on the status and Migrate' );
+	$scenarios['routes_missing']  = array( 'Errors', '404 rest_no_route on the status and Migrate' );
 	$scenarios['status_error']    = array( 'Errors', 'The status answers 500' );
 
 	$out = array();
@@ -99,6 +100,7 @@ function wpcom_migration_fake_refusals() {
 		'not_queued'                         => array( 503, 'site_migration_not_queued' ),
 		'source_mismatch'                    => array( 409, 'migration_plugin_source_mismatch' ),
 		'routes_disabled'                    => array( 503, 'migration_plugin_routes_disabled' ),
+		'routes_missing'                     => array( 404, 'rest_no_route' ),
 	);
 }
 
@@ -251,6 +253,9 @@ function wpcom_migration_fake_status( $scenario ) {
 	}
 	if ( 'routes_disabled' === $scenario ) {
 		return wpcom_migration_fake_error( 503, 'migration_plugin_routes_disabled' );
+	}
+	if ( 'routes_missing' === $scenario ) {
+		return wpcom_migration_fake_error( 404, 'rest_no_route' );
 	}
 	if ( 'status_error' === $scenario ) {
 		return wpcom_migration_fake_error( 500, 'internal_server_error' );

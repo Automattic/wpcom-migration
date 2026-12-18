@@ -688,3 +688,48 @@ describe( 'polling', () => {
 		expect( shown( container ) ).toBe( 'progress' );
 	} );
 } );
+
+describe( 'WordPress.com’s start switched off', () => {
+	const offAnswer = ( overrides: Partial< ScreenData > = {} ) =>
+		startAnswer( {
+			result: 'unavailable',
+			message: "Starting a migration from here isn't available right now. You can still migrate on WordPress.com.",
+			type: 'info',
+			status: screenData( { screen: 'set_up', state: null, ...overrides } as Partial< ScreenData > ),
+		} );
+
+	it( 'goes once to the server’s screen, with its notice, when the start answers unavailable', async () => {
+		serve( { start: [ answer( offAnswer() ) ] } );
+		const { screen } = draw( startScreen() );
+
+		await press( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) );
+
+		expect( browser.assign ).toHaveBeenCalledTimes( 1 );
+		const url = new URL( vi.mocked( browser.assign ).mock.calls[ 0 ][ 0 ] );
+		expect( url.searchParams.get( 'wpcom_migration_start_notice' ) ).toBe( 'unavailable' );
+		expect( browser.reload ).not.toHaveBeenCalled();
+		expect( browser.submit ).not.toHaveBeenCalled();
+		await wait( 3600 );
+		expect( calls ).toHaveLength( 1 );
+	} );
+
+	it( 'goes to the server’s screen on unavailable even with a screen it draws', async () => {
+		serve( { start: [ answer( offAnswer( { screen: 'start' } ) ) ] } );
+		const { screen } = draw( startScreen() );
+
+		await press( screen.getByRole( 'button', { name: 'Migrate to WordPress.com' } ) );
+
+		expect( browser.assign ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'reloads once, and asks no more, when a poll answers with the server’s screen', async () => {
+		serve( { status: [ answer( screenData( { screen: 'continue', state: null } ) ) ] } );
+		draw( progressScreen() );
+
+		await wait( 5 );
+		expect( browser.reload ).toHaveBeenCalledTimes( 1 );
+		await wait( 3600 );
+		expect( browser.reload ).toHaveBeenCalledTimes( 1 );
+		expect( statusCalls() ).toHaveLength( 1 );
+	} );
+} );
