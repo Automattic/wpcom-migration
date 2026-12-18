@@ -12,7 +12,8 @@
  * unmatched with a 200, the status answer is no migration with a 200, and the
  * others are an empty object with a 200,
  * unless a step sets <prefix>_response (a raw body, "fail" for a timeout, or
- * "fail-tls" for a certificate error) or <prefix>_status. Every request bumps
+ * "fail-tls" for a certificate error), <prefix>_status or <prefix>_headers
+ * (an array of response headers). Every request bumps
  * <prefix>_requests and is recorded, with its body, in <prefix>_last.
  *
  * @package wpcom-migration
@@ -53,7 +54,7 @@ function wpcom_migration_e2e_mock_response( $prefix, $default_body, $url, $args 
 	$status = (int) get_option( $prefix . '_status', 200 );
 
 	return array(
-		'headers'  => array(),
+		'headers'  => (array) get_option( $prefix . '_headers', array() ),
 		'body'     => $body,
 		'response' => array(
 			'code'    => $status,

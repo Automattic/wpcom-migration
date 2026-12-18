@@ -469,6 +469,50 @@ function wpcom_migration_e2e_async_screen_step( $step ) {
 			wpcom_migration_e2e_expect_equals( 'error', Migration_Start::notice( 'refused', 'preview_site_limit_reached' )['type'], $step );
 			break;
 
+		case 'route-unauthorized':
+			// A 401 is a failure worth trying again, in the plugin's words.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_unauthorized( 'start', 'invalid_token', 'Bad token.', 0 );
+			$data = wpcom_migration_e2e_expect_start_answer( 'failed', 'invalid_token', $step );
+			wpcom_migration_e2e_expect_equals( array( 'The migration could not start. Error code: invalid_token. Try again in a moment.', 'error' ), array( $data['message'], $data['type'] ), $step );
+
+			// With this site's clock wrong, it says so.
+			wpcom_migration_e2e_unauthorized( 'start', 'invalid_signature', 'The timestamp is too old.', HOUR_IN_SECONDS );
+			$data = wpcom_migration_e2e_expect_start_answer( 'failed', Migration_Start::CLOCK_CODE, $step );
+			wpcom_migration_e2e_expect_equals( 'This site\'s clock is wrong, so WordPress.com can\'t accept its requests. Check the time on your site\'s server, or ask your web host to correct it, then try again.', $data['message'], $step );
+			wpcom_migration_e2e_expect_equals( 'start', $data['status']['screen'], $step );
+			wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), $step );
+			wpcom_migration_e2e_expect_not_started( $step );
+			wpcom_migration_e2e_answer_default( 'start' );
+			delete_transient( Migration_Start::CLOCK_TRANSIENT );
+			break;
+
+		case 'route-completed':
+			// Answered with a migration that already completed: the status
+			// then reports it, and the screen shows it, not a start.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_answer(
+				200,
+				array(
+					'state' => 'completed',
+					'site'  => array( 'blog_id' => WPCOM_MIGRATION_E2E_BLOG_ID_STARTED ),
+				)
+			);
+			add_filter(
+				'pre_option_wpcom_migration_e2e_status_response',
+				static function ( $value ) {
+					return (int) get_option( 'wpcom_migration_e2e_start_requests' ) > 0 ? wp_json_encode( array( 'state' => 'completed' ) ) : $value;
+				}
+			);
+			$data = wpcom_migration_e2e_expect_start_answer( Migration_Start::COMPLETED_RESULT, '', $step );
+			wpcom_migration_e2e_expect_equals( array( 'Your migration had already finished, so nothing new was started.', 'info' ), array( $data['message'], $data['type'] ), $step );
+			wpcom_migration_e2e_expect_equals( array( 'completed', false ), array( $data['status']['screen'], $data['status']['started'] ), $step );
+			wpcom_migration_e2e_expect_not_started( $step );
+			wpcom_migration_e2e_answer_default( 'start' );
+			break;
+
 		case 'route-started':
 			// Leaves the start under way for the steps after this one.
 			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
