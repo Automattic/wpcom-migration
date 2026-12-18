@@ -1,0 +1,457 @@
+{
+	"$schema": "https://playground.wordpress.net/blueprint-schema.json",
+	"preferredVersions": {
+		"php": "8.2",
+		"wp": "latest"
+	},
+	"steps": [
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-content/wpcom-migration-e2e/install-http-mock.php';"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php file_put_contents( '/wordpress/wp-content/mu-plugins/wpcom-migration-e2e-start-off.php', \"<?php require '/wordpress/wp-content/wpcom-migration-e2e/start-off-mu-plugin.php';\\n\" );"
+		},
+		{
+			"step": "activatePlugin",
+			"pluginPath": "wpcom-migration/wpcom_migration.php"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/connection-steps.php'; wpcom_migration_e2e_connection_step( 'plant-tokens' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-disabled' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-enabled' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-enabled-destination-waiting' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-enabled-no-answer' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-enabled-no-openssl' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-enabled-no-certificate-checks' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-enabled-key-pasted' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-key-pasted' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-key-pasted' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-destination-waiting' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-destination-waiting' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-no-answer' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-no-answer' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-stale-answer' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-stale-answer' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-no-openssl' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-no-openssl' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-no-certificate-checks' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-no-certificate-checks' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-not-connected' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-not-connected' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-not-administrator' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-not-administrator' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-get-refused' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-get-refused' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-refused' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-refused' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-unreachable' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-unreachable' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-unreachable-tls' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-unreachable-tls' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-not-json' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-not-json' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-no-state' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-no-state' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-redirected' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-redirected' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-server-error' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-server-error' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'request-verifies-certificates' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-start' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-started-destination-behind' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-started' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-again' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-again' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-other-admin' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-other-admin' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-other-admin' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-key-installed' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-start-lapsed' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-started-behind' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-under-way' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-progress' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-key-link' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-plain-text' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-bad-translation' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-set-up-elsewhere' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-links' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-ready' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-ready-after-start' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-needs-attention' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-preview' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-kept' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-assisted' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-not-assisted' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-source-mismatch' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-fallback-steps' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-bad-translation-sentences' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-status-reported' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-status-reported' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-cancelled' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-cancelled-earlier' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-cancelled-other-admin' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-per-user' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-cache-ttl' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-unknown' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-status-unknown' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-status-unknown' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-request' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-route' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-route-disabled' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-route-no-nonce' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-route-editor' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-route-no-cookie' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-route-app-password' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-limit-reached' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-limit-reached' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-busy' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-busy' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-not-queued' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-not-queued' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-assisted' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-assisted' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-assisted-no-state' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-assisted-no-state' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-source-mismatch' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-source-mismatch' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-in-progress' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-in-progress' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-already-in-progress' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-already-in-progress' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'start-preview-unavailable' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'assert-preview-unavailable' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'render-refusals' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-forgotten-on-authorize' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-forgotten-on-disconnect' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-steps.php'; wpcom_migration_e2e_start_step( 'status-forgotten-on-deactivation' );"
+		}
+	]
+}

@@ -107,6 +107,133 @@ body {
 	margin: 24px 0 16px;
 }
 
+/* A migration on its way: the bar, the steps under it, then the message. */
+.wpcom-migration-progress-panel {
+	margin: 24px 0;
+}
+
+.wpcom-migration-progress-bar {
+	overflow: hidden;
+	height: 8px;
+	border-radius: 4px;
+	background: var( --wpcom-migration-secondary-bg );
+}
+
+.wpcom-migration-progress-bar__fill {
+	height: 100%;
+	border-radius: 4px;
+	background: var( --wpcom-migration-primary-bg );
+	transition: width 0.6s ease;
+}
+
+/* Without a percent, the fill stops mid-step and pulses there. */
+.wpcom-migration-progress-bar.is-estimated .wpcom-migration-progress-bar__fill {
+	animation: wpcom-migration-progress-pulse 1.6s ease-in-out infinite;
+}
+
+/* Light enough to read as a pulse; at its lightest the fill keeps 3:1 on the track. */
+@keyframes wpcom-migration-progress-pulse {
+	50% {
+		opacity: 0.75;
+	}
+}
+
+@media ( prefers-reduced-motion: reduce ) {
+	.wpcom-migration-progress-bar__fill {
+		transition: none;
+	}
+
+	.wpcom-migration-progress-bar.is-estimated .wpcom-migration-progress-bar__fill {
+		animation: none;
+	}
+}
+
+.wpcom-migration-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 20px;
+	margin: 12px 0 0;
+	padding: 0;
+	list-style: none;
+	color: var( --wpcom-migration-gray-50 );
+	font-size: 13px;
+	line-height: 20px;
+	/* A long label without spaces wraps rather than widening the screen. */
+	overflow-wrap: anywhere;
+}
+
+.wpcom-migration-steps__step::before {
+	content: "";
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	margin-inline-end: 6px;
+	border: 1px solid currentColor;
+	border-radius: 50%;
+	vertical-align: 0;
+}
+
+.wpcom-migration-steps__step.is-done::before {
+	border-color: var( --wpcom-migration-primary-bg );
+	background: var( --wpcom-migration-primary-bg );
+}
+
+.wpcom-migration-steps__step.is-current {
+	color: var( --wpcom-migration-gray-100 );
+	font-weight: 500;
+}
+
+.wpcom-migration-steps__step.is-current::before {
+	border-color: var( --wpcom-migration-primary-bg );
+	box-shadow: inset 0 0 0 2px var( --wpcom-migration-white ), inset 0 0 0 4px var( --wpcom-migration-primary-bg );
+}
+
+/* High-contrast modes drop backgrounds: draw the bar and dots in system colors. */
+@media ( forced-colors: active ) {
+	.wpcom-migration-progress-bar {
+		border: 1px solid CanvasText;
+		background: Canvas;
+	}
+
+	.wpcom-migration-progress-bar__fill,
+	.wpcom-migration-steps__step.is-done::before {
+		forced-color-adjust: none;
+		background: Highlight;
+	}
+
+	.wpcom-migration-steps__step.is-current::before {
+		forced-color-adjust: none;
+		border-color: Highlight;
+		box-shadow: inset 0 0 0 2px Canvas, inset 0 0 0 4px Highlight;
+	}
+}
+
+.wpcom-migration-container .wpcom-migration-progress {
+	margin: 12px 0 0;
+	color: var( --wpcom-migration-gray-50 );
+	font-size: 13px;
+	line-height: 20px;
+	overflow-wrap: anywhere;
+}
+
+/* The browser script keeps its screen current, so the line to reload is
+   hidden while it loads, and shown again if it leaves the server's screen. */
+.js #wpcom-migration-screen .wpcom-migration-reload-hint {
+	display: none;
+}
+
+#wpcom-migration-screen[data-fallback] .wpcom-migration-reload-hint {
+	display: block;
+}
+
+/* What stopped the migration, as WordPress.com names it. */
+.wpcom-migration-findings {
+	margin: 16px 0;
+	padding: 0;
+	padding-inline-start: 20px;
+	list-style: disc;
+}
+
 .wpcom-migration-container .wpcom-migration-button--secondary {
 	color: var( --wpcom-migration-primary-bg );
 	background: transparent;
@@ -120,18 +247,23 @@ body {
 	box-shadow: inset 0 0 0 1px var( --wpcom-migration-button-hover-color );
 }
 
-/* Matches WordPress's ExternalLink component, as on WordPress.com. */
-.wpcom-migration-container a.wpcom-migration-external-link {
+/* Matches WordPress's ExternalLink component, as on WordPress.com. A text link
+   within the plugin reads the same, without the arrow. */
+.wpcom-migration-container a.wpcom-migration-external-link,
+.wpcom-migration-container a.wpcom-migration-text-link {
 	color: var( --wpcom-migration-primary-bg );
 	text-decoration: none;
 }
 
 .wpcom-migration-container a.wpcom-migration-external-link:hover,
-.wpcom-migration-container a.wpcom-migration-external-link:active {
+.wpcom-migration-container a.wpcom-migration-external-link:active,
+.wpcom-migration-container a.wpcom-migration-text-link:hover,
+.wpcom-migration-container a.wpcom-migration-text-link:active {
 	color: var( --wpcom-migration-link-hover-color );
 }
 
-.wpcom-migration-external-link__contents {
+.wpcom-migration-external-link__contents,
+.wpcom-migration-container a.wpcom-migration-text-link {
 	text-decoration: underline;
 	text-underline-offset: 0.2em;
 	text-decoration-thickness: from-font;

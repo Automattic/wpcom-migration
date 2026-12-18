@@ -623,7 +623,7 @@ class Exporter {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- add_option() can't refuse an existing row.
 		$added = $wpdb->query(
 			$wpdb->prepare(
-				"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+				"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')",
 				$option,
 				maybe_serialize( $value )
 			)

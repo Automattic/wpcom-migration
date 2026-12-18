@@ -11,6 +11,7 @@
 namespace Automattic\WPCOM_Migration;
 
 use Automattic\WPCOM_Migration\Reprint\Access;
+use Automattic\WPCOM_Migration\Reprint\Settings_Page;
 
 /**
  * WordPress.com connection section of the Reprint migration screen.
@@ -34,6 +35,14 @@ class Connect_Page {
 	 * @var string
 	 */
 	const CONNECT_ACTION = 'wpcom_migration_connect';
+
+	/**
+	 * The admin-post action that starts the connection and asks for the
+	 * migration to start once connected. See Start_After_Connect.
+	 *
+	 * @var string
+	 */
+	const CONNECT_START_ACTION = 'wpcom_migration_connect_start';
 
 	/**
 	 * The admin-post action that removes the connection.
@@ -80,6 +89,7 @@ class Connect_Page {
 		$this->plugin_file = $plugin_file;
 
 		add_action( 'admin_post_' . self::CONNECT_ACTION, array( $this, 'handle_connect' ) );
+		add_action( 'admin_post_' . self::CONNECT_START_ACTION, array( $this, 'handle_connect_start' ) );
 		add_action( 'admin_post_' . self::DISCONNECT_ACTION, array( $this, 'handle_disconnect' ) );
 		add_action( 'admin_page_access_denied', array( $this, 'handle_calypso_retry' ) );
 		add_action( 'admin_init', array( $this, 'handle_return' ) );
@@ -111,6 +121,35 @@ class Connect_Page {
 	public function handle_connect() {
 		$this->authorize( self::CONNECT_ACTION );
 
+		// A plain connect asks for no start, whatever was pressed before.
+		Start_After_Connect::forget();
+
+		$this->send_to_wordpress_com();
+	}
+
+	/**
+	 * Starts the connection, remembering to start the migration on return
+	 * when the host allows starts. Only this nonced post records that.
+	 */
+	public function handle_connect_start() {
+		$this->authorize( self::CONNECT_START_ACTION );
+
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
+			wp_die( esc_html__( 'Start the migration from the migration screen.', 'wpcom-migration' ), '', array( 'response' => 405 ) );
+		}
+
+		if ( Migration_Start::may_offer_before_connecting() ) {
+			Start_After_Connect::remember();
+		} else {
+			Start_After_Connect::forget();
+		}
+
+		// Connected since the page loaded: go straight to the return.
+		if ( Connection::is_user_connected() ) {
+			wp_safe_redirect( self::return_url() );
+			exit;
+		}
+
 		$this->send_to_wordpress_com();
 	}
 
@@ -122,6 +161,7 @@ class Connect_Page {
 		$authorization_url = Connection::authorization_url( self::return_url() );
 
 		if ( is_wp_error( $authorization_url ) ) {
+			Start_After_Connect::forget();
 			$this->redirect_with_notice( 'register_failed', $authorization_url->get_error_code() );
 		}
 
@@ -152,6 +192,8 @@ class Connect_Page {
 		// An unregistered site has no authorization to retry, and sending it
 		// on would register it on an unnonced GET.
 		if ( ! Connection::is_site_connected() || Connection::is_user_connected() ) {
+			// Not the return URL: no start follows.
+			Start_After_Connect::forget();
 			wp_safe_redirect( self::page_url() );
 			exit;
 		}
@@ -162,8 +204,9 @@ class Connect_Page {
 	/**
 	 * Sends a user who has just connected on to their destination site on
 	 * WordPress.com, when WordPress.com matched one. Otherwise the screen
-	 * renders as usual. Authorizing deleted the stored answer, so this asks
-	 * WordPress.com afresh.
+	 * renders as usual, and starts the migration if they pressed "Connect and
+	 * migrate" and it offers a start. Connecting forgets the stored
+	 * destination, so this asks WordPress.com afresh.
 	 */
 	public function handle_return() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- WordPress.com builds this URL; the handler only reads and redirects.
@@ -172,7 +215,14 @@ class Connect_Page {
 		}
 		// phpcs:enable
 
-		if ( ! current_user_can( 'manage_options' ) || ! Connection::is_user_connected() ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		// One return, one chance, whether or not a start follows.
+		Start_After_Connect::consume();
+
+		if ( ! Connection::is_user_connected() ) {
 			return;
 		}
 
@@ -252,14 +302,17 @@ class Connect_Page {
 	 * renders the terms it agrees to.
 	 *
 	 * @param bool $secondary Whether another button is the primary one.
+	 * @param bool $start     Whether it reads "Connect and migrate" and asks
+	 *                        for the start once connected.
 	 */
-	public function render_connect_button( $secondary = false ) {
+	public function render_connect_button( $secondary = false, $start = false ) {
+		$action = $start ? self::CONNECT_START_ACTION : self::CONNECT_ACTION;
 		?>
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-			<input type="hidden" name="action" value="<?php echo esc_attr( self::CONNECT_ACTION ); ?>" />
-			<?php wp_nonce_field( self::CONNECT_ACTION ); ?>
+			<input type="hidden" name="action" value="<?php echo esc_attr( $action ); ?>" />
+			<?php wp_nonce_field( $action ); ?>
 			<button type="submit" class="wpcom-migration-button<?php echo $secondary ? ' wpcom-migration-button--secondary' : ''; ?>">
-				<?php esc_html_e( 'Connect to WordPress.com', 'wpcom-migration' ); ?>
+				<?php echo esc_html( $start ? __( 'Connect and migrate', 'wpcom-migration' ) : __( 'Connect to WordPress.com', 'wpcom-migration' ) ); ?>
 			</button>
 		</form>
 		<?php
@@ -274,7 +327,7 @@ class Connect_Page {
 			<?php
 			printf(
 				/* translators: %s: link to the WordPress.com terms of service. */
-				esc_html__( 'By connecting, you agree to the %s.', 'wpcom-migration' ),
+				esc_html( Settings_Page::checked_format( __( 'By connecting, you agree to the %s.', 'wpcom-migration' ), 'By connecting, you agree to the %s.', 1 ) ),
 				'<a href="https://wordpress.com/tos/" target="_blank" rel="noreferrer">' . esc_html__( 'WordPress.com Terms of Service', 'wpcom-migration' ) . '</a>'
 			);
 			?>
@@ -299,14 +352,15 @@ class Connect_Page {
 	}
 
 	/**
-	 * Renders a primary button leading to WordPress.com.
+	 * Renders a button leading to WordPress.com. The screen's status shares it.
 	 *
-	 * @param string $url   Where it leads.
-	 * @param string $label What it reads.
+	 * @param string $url       Where it leads.
+	 * @param string $label     What it reads.
+	 * @param bool   $secondary Whether it is the secondary button.
 	 */
-	private static function render_wpcom_button( $url, $label ) {
+	public static function render_wpcom_button( $url, $label, $secondary = false ) {
 		?>
-		<a class="wpcom-migration-button" target="_top" href="<?php echo esc_url( $url ); ?>">
+		<a class="wpcom-migration-button<?php echo $secondary ? ' wpcom-migration-button--secondary' : ''; ?>" target="_top" href="<?php echo esc_url( $url ); ?>">
 			<?php echo esc_html( $label ); ?>
 			<svg class="wpcom-migration-button__icon" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M1.5 8.5l7-7M3 1.5h5.5V7" /></svg>
 		</a>
@@ -334,7 +388,7 @@ class Connect_Page {
 		}
 		if ( array() !== $shared_with ) {
 			/* translators: %s: plugin names, e.g. "Jetpack" or "Jetpack and Jetpack Boost". */
-			$details[] = esc_html( sprintf( __( 'Shared with %s', 'wpcom-migration' ), wp_sprintf_l( '%l', $shared_with ) ) );
+			$details[] = esc_html( sprintf( Settings_Page::checked_format( __( 'Shared with %s', 'wpcom-migration' ), 'Shared with %s', 1 ), wp_sprintf_l( '%l', $shared_with ) ) );
 		} elseif ( $disconnect ) {
 			// The button submits the form below, outside this paragraph.
 			$details[] = '<button type="submit" form="wpcom-migration-disconnect" class="wpcom-migration-link wpcom-migration-link--quiet">' . esc_html__( 'Disconnect', 'wpcom-migration' ) . '</button>';
@@ -351,7 +405,7 @@ class Connect_Page {
 					<?php
 					echo '' !== $name
 						/* translators: %s: the WordPress.com account's display name. */
-						? esc_html( sprintf( __( 'Connected as %s', 'wpcom-migration' ), $name ) )
+						? esc_html( sprintf( Settings_Page::checked_format( __( 'Connected as %s', 'wpcom-migration' ), 'Connected as %s', 1 ), $name ) )
 						: esc_html__( 'Connected to WordPress.com', 'wpcom-migration' );
 					?>
 				</p>
@@ -405,7 +459,7 @@ class Connect_Page {
 				'<strong>' . esc_html__( 'This site could not register with WordPress.com.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
 					/* translators: %s: error code. */
-					esc_html__( 'Error code: %s. Check that the site can reach wordpress.com and try again.', 'wpcom-migration' ),
+					esc_html( Settings_Page::checked_format( __( 'Error code: %s. Check that the site can reach wordpress.com and try again.', 'wpcom-migration' ), 'Error code: %s. Check that the site can reach wordpress.com and try again.', 1 ) ),
 					'<code>' . esc_html( '' !== $code ? $code : 'unknown' ) . '</code>'
 				),
 				true

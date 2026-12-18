@@ -13,14 +13,15 @@ use Automattic\Jetpack\Connection\Client;
  * Asks WordPress.com which of its sites this site is migrating into and
  * points the screen's button there.
  *
- * Fetches { matched, url, ttl } signed with the current user's token, since
- * the answer is theirs: it searches their sites. Keeps the matched URL, or
- * none, in a transient per user until the ttl runs out. A failed fetch keeps
- * none, so the button gets the default link, and asks again after
- * RETRY_AFTER. Only an answer of no match counts as unmatched, so a failed
- * fetch doesn't send anyone to start over. Without a connected user nothing
- * is asked: the screen only links to WordPress.com for a connected user. On a
- * network, each site asks for itself, with its own URL.
+ * Fetches { matched, url } signed with the current user's token, since the
+ * answer is theirs: it searches their sites. Takes only a WordPress.com
+ * URL. Keeps the answer in a transient per user, briefly, so a slow
+ * WordPress.com doesn't hold up every load of the screen, and a failed fetch
+ * a little longer. A failed fetch leaves the button the default link. Only an
+ * answer of no match counts as unmatched, so a failed fetch doesn't send
+ * anyone to start over. Without a connected user nothing is asked: the
+ * screen only links to WordPress.com for a connected user. On a network, each
+ * site asks for itself, with its own URL.
  */
 class Continue_Url {
 
@@ -41,19 +42,55 @@ class Continue_Url {
 	const LEGACY_OPTION = 'wpcom_migration_continue_url';
 
 	/**
-	 * Seconds until the next attempt after a failed fetch.
+	 * Seconds the request may take unless Migration_Start::is_confirmed():
+	 * with the start off, or before WordPress.com has answered a status. Only
+	 * the button's link waits on it then, so a slow WordPress.com shouldn't
+	 * hold up the screen.
 	 *
 	 * @var int
 	 */
-	const RETRY_AFTER = 300;
+	const TIMEOUT = 2;
 
 	/**
-	 * Seconds an answer of no match is kept, whatever its ttl: the screen then
-	 * asks the user to set up a site, so it should notice soon once they have.
+	 * Seconds the request may take while Migration_Start::is_confirmed(). A
+	 * slow answer is better than none: without one the screen can't offer the
+	 * start.
 	 *
 	 * @var int
 	 */
-	const UNMATCHED_TTL = MINUTE_IN_SECONDS;
+	const START_TIMEOUT = 10;
+
+	/**
+	 * Seconds a matched site is kept. Short, so the screen stays close to
+	 * WordPress.com's answer; every action asks again first anyway.
+	 *
+	 * @var int
+	 */
+	const MATCHED_TTL = MINUTE_IN_SECONDS;
+
+	/**
+	 * Seconds an answer of no match is kept. Shorter still, so a site set up
+	 * on WordPress.com shows here soon; every action asks again first anyway.
+	 *
+	 * @var int
+	 */
+	const UNMATCHED_TTL = 15;
+
+	/**
+	 * Seconds a failed fetch is kept unless Migration_Start::is_confirmed(),
+	 * so a WordPress.com that can't answer doesn't hold up every load.
+	 *
+	 * @var int
+	 */
+	const RETRY_AFTER = 5 * MINUTE_IN_SECONDS;
+
+	/**
+	 * Seconds a failed fetch is kept while Migration_Start::is_confirmed().
+	 * Short, so one failure doesn't hide the start for long.
+	 *
+	 * @var int
+	 */
+	const START_RETRY_AFTER = 30;
 
 	/**
 	 * The destination for this request: a URL, null when there is none, or
@@ -108,8 +145,8 @@ class Continue_Url {
 	}
 
 	/**
-	 * Deletes the current user's stored answer, so the next check asks
-	 * again. Runs when they authorize the connection or disconnect it.
+	 * Forgets the current user's answer, so the next check asks again. Runs
+	 * when they authorize the connection or disconnect it, and around a start.
 	 */
 	public static function forget() {
 		self::$destination = false;
@@ -150,15 +187,17 @@ class Continue_Url {
 	}
 
 	/**
-	 * The stored destination while it is fresh, else a fetched one.
+	 * The stored destination while it is fresh, else a fetched one, noting
+	 * whether WordPress.com answered that there is none.
 	 *
 	 * @return string|null
 	 */
 	private static function lookup() {
 		$stored = get_transient( self::transient() );
 		if ( is_array( $stored ) && array_key_exists( 'destination', $stored ) ) {
-			self::$unmatched = ! empty( $stored['unmatched'] );
-			return is_string( $stored['destination'] ) ? $stored['destination'] : null;
+			$destination     = is_string( $stored['destination'] ) && Migration_Status::is_wordpress_com_url( $stored['destination'] ) ? $stored['destination'] : null;
+			self::$unmatched = null === $destination && ! empty( $stored['unmatched'] );
+			return $destination;
 		}
 
 		$answer          = self::fetch();
@@ -166,10 +205,12 @@ class Continue_Url {
 		self::$unmatched = null !== $answer && null === $destination;
 
 		$value = array( 'destination' => $destination );
-		$ttl   = null === $answer ? self::RETRY_AFTER : $answer['ttl'];
 		if ( self::$unmatched ) {
 			$value['unmatched'] = true;
 			$ttl                = self::UNMATCHED_TTL;
+		} else {
+			$retry_after = Migration_Start::is_confirmed() ? self::START_RETRY_AFTER : self::RETRY_AFTER;
+			$ttl         = null === $destination ? $retry_after : self::MATCHED_TTL;
 		}
 		set_transient( self::transient(), $value, $ttl );
 
@@ -179,20 +220,20 @@ class Continue_Url {
 	/**
 	 * Asks WordPress.com, as the current user.
 	 *
-	 * @return array|null { destination, ttl }, destination null without a
-	 *                    match and ttl 300 when missing and clamped to a
-	 *                    minute … a day, or null when the answer is missing
-	 *                    or not understood.
+	 * @return array|null { destination }, null without a match, or null when
+	 *                    the answer is missing or not understood.
 	 */
 	private static function fetch() {
 		$path = add_query_arg( 'source_url', rawurlencode( home_url() ), '/migration-plugin/destination' );
 		$args = array(
 			'method'      => 'GET',
-			'timeout'     => 2,
+			'timeout'     => Migration_Start::is_confirmed() ? self::START_TIMEOUT : self::TIMEOUT,
 			// Each hop gets its own timeout; the endpoint never redirects.
 			'redirection' => 0,
 		);
 
+		// Certificate checks follow the connection's setting, unlike the start:
+		// the host check on the URL keeps the link on WordPress.com anyway.
 		$response = Client::wpcom_json_api_request_as_user( $path, '2', $args, null, 'wpcom' );
 
 		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
@@ -206,17 +247,13 @@ class Continue_Url {
 
 		$destination = null;
 		if ( $body['matched'] ) {
-			if ( ! isset( $body['url'] ) || ! is_string( $body['url'] ) || '' === $body['url'] ) {
+			// The screen links to it and the connect return redirects to it.
+			if ( ! isset( $body['url'] ) || ! is_string( $body['url'] ) || ! Migration_Status::is_wordpress_com_url( $body['url'] ) ) {
 				return null;
 			}
 			$destination = $body['url'];
 		}
 
-		$ttl = isset( $body['ttl'] ) && is_int( $body['ttl'] ) ? $body['ttl'] : 300;
-
-		return array(
-			'destination' => $destination,
-			'ttl'         => max( MINUTE_IN_SECONDS, min( DAY_IN_SECONDS, $ttl ) ),
-		);
+		return array( 'destination' => $destination );
 	}
 }

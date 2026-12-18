@@ -1,0 +1,71 @@
+{
+	"start": {
+		"sentence": "WordPress.com copies your posts, pages, media, themes, plugins, and settings into a free preview site. This site will stay online while we copy it.",
+		"action": "Migrate to WordPress.com",
+		"view": { "can_start": true }
+	},
+	"started": {
+		"sentence": "We'll email you when your site is ready to preview.",
+		"action": "Follow on WordPress.com",
+		"also": [ "Add Migration Key" ],
+		"view": { "step": 1, "into_preview": true, "key": { "link": true } }
+	},
+	"progress": {
+		"sentence": "Your migration is under way. This site will stay online while it's copied.",
+		"action": "Follow on WordPress.com",
+		"also": [ "We'll email you when it's finished." ],
+		"absent": [ "Add Migration Key" ],
+		"view": { "state": "running", "step": 2, "into_preview": false, "key": { "link": false } }
+	},
+	"ready": {
+		"sentence": "Your site is ready to migrate. Head over to WordPress.com to start and manage the migration. This site will stay online while it's copied.",
+		"action": "Continue on WordPress.com",
+		"absent": [ "Start migration" ],
+		"view": { "can_start": false }
+	},
+	"ready_start": {
+		"screen": "ready",
+		"sentence": "Your site is set up on WordPress.com but hasn't started copying yet. Start the migration here, or manage it on WordPress.com.",
+		"action": "Start migration",
+		"view": { "can_start": true, "key": { "button": "", "link": true } }
+	},
+	"attention": {
+		"sentence": "Your migration has stopped and needs your attention. Head over to WordPress.com to see what happened and carry on.",
+		"action": "Continue on WordPress.com",
+		"also": [ "Add Migration Key" ],
+		"absent": [ "Try again" ],
+		"view": { "can_retry": false, "key": { "link": true } }
+	},
+	"attention_retry": {
+		"screen": "attention",
+		"sentence": "Your migration has stopped and needs your attention. Head over to WordPress.com to see what happened and carry on.",
+		"action": "Try again",
+		"absent": [ "Add Migration Key" ],
+		"view": { "can_retry": true, "key": { "link": true } }
+	},
+	"preview": {
+		"sentence": "Your site has been copied into a free preview site on WordPress.com.",
+		"action": "Preview your site"
+	},
+	"expired": {
+		"sentence": "Your free preview site on WordPress.com has expired.",
+		"action": "Continue on WordPress.com"
+	},
+	"kept": {
+		"sentence": "Your site is on WordPress.com.",
+		"action": "Connect example.com",
+		"view": { "domain": "example.com" }
+	},
+	"completed": {
+		"sentence": "Your migration is complete. Your site is on WordPress.com.",
+		"action": "Continue on WordPress.com"
+	},
+	"assisted": {
+		"sentence": "WordPress.com's migration team is taking care of moving your site. There's nothing you need to do here; they'll email you with any news.",
+		"action": "Open your site on WordPress.com"
+	},
+	"source_mismatch": {
+		"sentence": "WordPress.com has an old address for this site, so it can't start or show your migration from here.",
+		"action": "Add Migration Key"
+	}
+}

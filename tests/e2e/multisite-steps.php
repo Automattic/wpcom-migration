@@ -13,6 +13,8 @@
 
 use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Connection;
+use Automattic\WPCOM_Migration\Migration_Start;
+use Automattic\WPCOM_Migration\Start_After_Connect;
 use Automattic\WPCOM_Migration\Reprint\Access;
 use Automattic\WPCOM_Migration\Reprint\Exporter;
 use Automattic\WPCOM_Migration\Reprint\Key_Page;
@@ -63,6 +65,8 @@ const WPCOM_MIGRATION_E2E_MS_STEPS = array(
 	'shop-screens-super-admin-no-role',
 	'shop-screens-super-admin',
 	'shop-connect-enlists',
+	'shop-start-after-connect',
+	'shop-routes-disabled',
 	'shop-key-expiry',
 	'network-deactivation',
 );
@@ -451,6 +455,36 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			}
 			break;
 
+		case 'shop-start-after-connect':
+			// "Connect and migrate" on the shop asks nothing of the main site.
+			wpcom_migration_e2e_expect_shop( $step );
+			wp_set_current_user( 1 );
+			Start_After_Connect::remember();
+			switch_to_blog( get_main_site_id() );
+			$main_due = Start_After_Connect::consume();
+			restore_current_blog();
+			if ( $main_due ) {
+				throw new RuntimeException( "Step '$step': the main site should have no request from the shop." );
+			}
+			if ( ! Start_After_Connect::consume() ) {
+				throw new RuntimeException( "Step '$step': the shop's request should stay until the shop consumes it." );
+			}
+			break;
+
+		case 'shop-routes-disabled':
+			// WordPress.com switching its start off, as the shop learns of it,
+			// leaves the main site asking for itself.
+			wpcom_migration_e2e_expect_shop( $step );
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			Migration_Start::note_routes_disabled( 503, Migration_Start::ROUTES_DISABLED_CODE );
+			switch_to_blog( get_main_site_id() );
+			$main_offered = Migration_Start::is_offered_by_wpcom();
+			restore_current_blog();
+			if ( Migration_Start::is_available() || ! $main_offered ) {
+				throw new RuntimeException( "Step '$step': only the shop should have the record." );
+			}
+			break;
+
 		case 'shop-key-expiry':
 			// The shop's key expiring leaves the main site's alone.
 			wpcom_migration_e2e_expect_shop( $step );
@@ -497,6 +531,16 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 			}
 			restore_current_blog();
 
+			// Both sites have a start, a spent retry and WordPress.com's
+			// switch to forget.
+			foreach ( array( get_main_site_id(), $shop_id ) as $site_id ) {
+				switch_to_blog( $site_id );
+				update_option( Migration_Start::STARTED_OPTION, array( 'started_at' => time() ), false );
+				update_option( Migration_Start::RETRY_SPENT_OPTION, 778, false );
+				Migration_Start::note_routes_disabled( 503, Migration_Start::ROUTES_DISABLED_CODE );
+				restore_current_blog();
+			}
+
 			// WordPress.com is unreachable; skip the deregister call.
 			add_filter( 'jetpack_connection_disconnect_site_wpcom', '__return_false' );
 			deactivate_plugins( WPCOM_MIGRATION_E2E_PLUGIN, false, true );
@@ -516,7 +560,7 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 				$left = array();
 				// The upgrade marker stays until uninstall.
 				$options = array_diff( Exporter::GUARDED_OPTIONS, array( Exporter::META_UPGRADED_OPTION ) );
-				foreach ( array_merge( $options, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION ) ) as $option ) {
+				foreach ( array_merge( $options, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION, Migration_Start::STARTED_OPTION, Migration_Start::RETRY_SPENT_OPTION, Migration_Start::ROUTES_DISABLED_OPTION ) ) as $option ) {
 					if ( false !== get_option( $option ) ) {
 						$left[] = $option;
 					}

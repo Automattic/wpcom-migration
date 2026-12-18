@@ -9,6 +9,9 @@
 use Automattic\WPCOM_Migration\Connect_Page;
 use Automattic\WPCOM_Migration\Connection;
 use Automattic\WPCOM_Migration\Continue_Url;
+use Automattic\WPCOM_Migration\Migration_Start;
+use Automattic\WPCOM_Migration\Migration_Start_Route;
+use Automattic\WPCOM_Migration\Migration_Status;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -37,11 +40,18 @@ Connection::init();
 
 add_filter( 'wpcom_migration_continue_url', array( Continue_Url::class, 'filter' ) );
 add_action( 'jetpack_user_authorized', array( Continue_Url::class, 'forget' ) );
+add_action( 'jetpack_user_authorized', array( Migration_Status::class, 'forget' ) );
+
+// The screen's script asks this route whether the migration's state changed.
+Migration_Status::init();
+
+// The screen's script starts the migration through this route.
+Migration_Start_Route::init();
 
 // Leaving the plugin leaves the connection, and forgets every user's stored
-// destination. Not register_deactivation_hook(): on a network this reads the
-// list of sites, so it runs at priority 5, before the exporter's hook at 10
-// empties the list.
+// destination and status and any start, on each site it leaves. Not
+// register_deactivation_hook(): on a network this reads the list of sites, so
+// it runs at priority 5, before the exporter's hook at 10 empties the list.
 add_action( 'deactivate_' . plugin_basename( $wpcom_migration_plugin_file ), array( Connection::class, 'leave' ), 5 );
 
 if ( is_admin() ) {
@@ -49,6 +59,7 @@ if ( is_admin() ) {
 	if ( null !== $wpcom_migration_settings_page ) {
 		$wpcom_migration_settings_page->set_connection_section( new Connect_Page( $wpcom_migration_plugin_file ) );
 	}
+	new Migration_Start();
 }
 
 unset( $wpcom_migration_plugin_file, $wpcom_migration_connection_autoloader, $wpcom_migration_settings_page );
