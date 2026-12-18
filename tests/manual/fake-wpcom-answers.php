@@ -64,15 +64,19 @@ function wpcom_migration_fake_scenarios() {
 		'assisted_completed'   => array( 'Assisted', 'Completed by the migration team' ),
 		'preview_expired'      => array( 'Done', 'Completed, preview expired' ),
 		'kept'                 => array( 'Done', 'Completed and kept: connect the domain' ),
+		'start_completed'      => array( 'Done', 'Migrate answers 200 with the migration already completed' ),
 	);
 	foreach ( $refusals as $code => $label ) {
 		$scenarios[ $code ] = array( 'Migrate refused', $label );
 	}
-	$scenarios['start_timeout']   = array( 'Migrate refused', 'Migrate times out' );
-	$scenarios['source_mismatch'] = array( 'Errors', '403 migration_plugin_source_mismatch on the status' );
-	$scenarios['routes_disabled'] = array( 'Errors', '503 migration_plugin_routes_disabled on the status and Migrate' );
-	$scenarios['routes_missing']  = array( 'Errors', '404 rest_no_route on the status and Migrate' );
-	$scenarios['status_error']    = array( 'Errors', 'The status answers 500' );
+	$scenarios['start_timeout']      = array( 'Migrate refused', 'Migrate times out' );
+	$scenarios['start_unauthorized'] = array( 'Migrate refused', '401 invalid_token on Migrate' );
+	$scenarios['start_clock_wrong']  = array( 'Migrate refused', '401 on Migrate, its Date header an hour behind' );
+	$scenarios['source_mismatch']    = array( 'Errors', '403 migration_plugin_source_mismatch on the status' );
+	$scenarios['routes_disabled']    = array( 'Errors', '503 migration_plugin_routes_disabled on the status and Migrate' );
+	$scenarios['routes_missing']     = array( 'Errors', '404 rest_no_route on the status and Migrate' );
+	$scenarios['status_error']       = array( 'Errors', 'The status answers 500' );
+	$scenarios['clock_wrong']        = array( 'Errors', '401 "The timestamp is too old." on every request, with no Date header' );
 
 	$out = array();
 	foreach ( $scenarios as $name => $scenario ) {
@@ -203,6 +207,20 @@ function wpcom_migration_fake_start( $scenario ) {
 		return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 20001 milliseconds with 0 bytes received' );
 	}
 
+	if ( 'start_unauthorized' === $scenario ) {
+		return wpcom_migration_fake_error( 401, 'invalid_token' );
+	}
+
+	if ( 'start_clock_wrong' === $scenario || 'clock_wrong' === $scenario ) {
+		return wpcom_migration_fake_clock_error( 'start_clock_wrong' === $scenario );
+	}
+
+	if ( 'start_completed' === $scenario ) {
+		// Nothing is created; the status reports the completed one from now.
+		update_option( WPCOM_MIGRATION_FAKE_STARTED_OPTION, time(), false );
+		return wpcom_migration_fake_json( 200, wpcom_migration_fake_status_body( $scenario ) );
+	}
+
 	if ( 'failed_retry_spent' === $scenario ) {
 		// The one retry is used: answered with the failure as it is.
 		return wpcom_migration_fake_json( 200, wpcom_migration_fake_status_body( $scenario ) );
@@ -260,6 +278,9 @@ function wpcom_migration_fake_status( $scenario ) {
 	if ( 'status_error' === $scenario ) {
 		return wpcom_migration_fake_error( 500, 'internal_server_error' );
 	}
+	if ( 'clock_wrong' === $scenario ) {
+		return wpcom_migration_fake_clock_error( false );
+	}
 
 	return wpcom_migration_fake_json( 200, wpcom_migration_fake_status_body( $scenario ) );
 }
@@ -274,6 +295,9 @@ function wpcom_migration_fake_status( $scenario ) {
 function wpcom_migration_fake_destination( $scenario ) {
 	if ( 'destination_failed' === $scenario ) {
 		return wpcom_migration_fake_error( 500, 'internal_server_error' );
+	}
+	if ( 'clock_wrong' === $scenario ) {
+		return wpcom_migration_fake_clock_error( false );
 	}
 
 	$state   = 'destination_waiting' === $scenario ? 'ready' : wpcom_migration_fake_status_body( $scenario )['state'];
@@ -363,6 +387,13 @@ function wpcom_migration_fake_status_body( $scenario ) {
 
 		case 'assisted_completed':
 			return wpcom_migration_fake_body( 'completed', array( 'assisted' => true ), $hour_ago );
+
+		case 'start_completed':
+			// None until Migrate, which finds it completed.
+			if ( $started > 0 ) {
+				return wpcom_migration_fake_body( 'completed', array(), $hour_ago );
+			}
+			break;
 
 		case 'preview_expired':
 			return wpcom_migration_fake_body(
@@ -574,6 +605,29 @@ function wpcom_migration_fake_error( $http, $code ) {
 			'data'    => array( 'status' => $http ),
 		)
 	);
+}
+
+/**
+ * A 401 turning down the request's signature as too old, as for a site
+ * whose clock is wrong.
+ *
+ * @param bool $with_date Whether to send a Date header an hour behind this
+ *                        site's clock.
+ * @return array
+ */
+function wpcom_migration_fake_clock_error( $with_date ) {
+	$response = wpcom_migration_fake_json(
+		401,
+		array(
+			'code'    => 'invalid_signature',
+			'message' => 'The timestamp is too old.',
+			'data'    => array( 'status' => 401 ),
+		)
+	);
+	if ( $with_date ) {
+		$response['headers']['date'] = gmdate( 'D, d M Y H:i:s', time() - HOUR_IN_SECONDS ) . ' GMT';
+	}
+	return $response;
 }
 
 // Any change to the option, from WP-CLI or the menu, starts the scenario afresh.

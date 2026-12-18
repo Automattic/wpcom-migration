@@ -221,6 +221,10 @@ class Settings_Page {
 			return;
 		}
 
+		// Chosen first: asking WordPress.com may find this site's clock wrong,
+		// which the notices say.
+		$view = Screen_State::current( null !== $this->connection_section );
+
 		if ( null !== $this->connection_section ) {
 			// Where wp-admin puts notices: above the page, not inside the column.
 			echo '<div class="wpcom-migration-notices">';
@@ -228,13 +232,14 @@ class Settings_Page {
 			if ( \Automattic\WPCOM_Migration\Migration_Start::is_enabled() ) {
 				\Automattic\WPCOM_Migration\Migration_Start::render_result_notice();
 			}
+			\Automattic\WPCOM_Migration\Migration_Start::render_clock_notice();
 			echo '</div>';
 		}
 		?>
 		<div class="wpcom-migration-container">
 			<main class="wpcom-migration-content">
 				<h1><?php esc_html_e( 'Migrate your site to WordPress.com', 'wpcom-migration' ); ?></h1>
-				<?php $this->render_body(); ?>
+				<?php $this->render_body( $view ); ?>
 			</main>
 		</div>
 		<?php
@@ -244,10 +249,10 @@ class Settings_Page {
 	 * Renders what goes under the heading: the screen Screen_State chooses,
 	 * after the network note and before the account or the terms. Where the
 	 * browser draws the screen, only the screen goes in its container.
+	 *
+	 * @param array $view Screen_State::current().
 	 */
-	private function render_body() {
-		$view = Screen_State::current( null !== $this->connection_section );
-
+	private function render_body( array $view ) {
 		if ( 'refused' === $view['screen'] ) {
 			self::render_sentence( Access::refusal() );
 			return;
