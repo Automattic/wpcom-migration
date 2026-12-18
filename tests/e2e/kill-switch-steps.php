@@ -403,10 +403,14 @@ function wpcom_migration_e2e_kill_switch_step( $step ) {
 }
 
 /**
- * Turns the start on as a site owner gets it.
+ * Leaves the start on as a site owner gets it: by default.
+ *
+ * @throws RuntimeException When it isn't on by default.
  */
 function wpcom_migration_e2e_ks_start_on() {
-	add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+	if ( ! Migration_Start::is_enabled() ) {
+		throw new RuntimeException( 'The start should be on by default.' );
+	}
 }
 
 /**

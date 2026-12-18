@@ -10,6 +10,10 @@
 			"code": "<?php require '/wordpress/wp-content/wpcom-migration-e2e/install-http-mock.php';"
 		},
 		{
+			"step": "runPHP",
+			"code": "<?php file_put_contents( '/wordpress/wp-content/mu-plugins/wpcom-migration-e2e-start-off.php', \"<?php require '/wordpress/wp-content/wpcom-migration-e2e/start-off-mu-plugin.php';\\n\" );"
+		},
+		{
 			"step": "activatePlugin",
 			"pluginPath": "wpcom-migration/wpcom_migration.php"
 		},

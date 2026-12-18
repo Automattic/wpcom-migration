@@ -25,10 +25,10 @@ use WP_Error;
  * a request it signs as the same user, and copies the site once the key is in
  * place.
  *
- * Off until the wpcom_migration_start_enabled filter turns it on, and off for
- * a while whenever WordPress.com answers that its start is switched off (see
- * is_available()). Even then, can_start() decides, for the screen and the
- * handler alike: a user who set up their new site on WordPress.com, or
+ * On unless the wpcom_migration_start_enabled filter turns it off, and off
+ * for a while whenever WordPress.com answers that its start is switched off
+ * (see is_available()). Even then, can_start() decides, for the screen and
+ * the handler alike: a user who set up their new site on WordPress.com, or
  * pasted its key, migrates to it from there, as before. can_retry() decides
  * whether a failed migration may be started again from here.
  */
@@ -233,18 +233,20 @@ class Migration_Start {
 	}
 
 	/**
-	 * Whether starting here is switched on.
+	 * Whether starting here is switched on. WordPress.com can still switch
+	 * it off; see is_available().
 	 *
 	 * @return bool
 	 */
 	public static function is_enabled() {
 		/**
 		 * Filters whether the screen starts the migration itself rather than
-		 * sending the user to WordPress.com to start it.
+		 * sending the user to WordPress.com to start it. Return false to
+		 * always send the user to WordPress.com.
 		 *
-		 * @param bool $enabled Default false.
+		 * @param bool $enabled Default true.
 		 */
-		return (bool) apply_filters( 'wpcom_migration_start_enabled', false );
+		return (bool) apply_filters( 'wpcom_migration_start_enabled', true );
 	}
 
 	/**

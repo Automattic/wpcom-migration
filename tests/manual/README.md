@@ -18,7 +18,7 @@
 
 The site also needs:
 
-- the start turned on, for example with `add_filter( 'wpcom_migration_start_enabled', '__return_true' );` in another must-use plugin;
+- the start left on, as it is by default: no `wpcom_migration_start_enabled` filter returning false;
 - a user connected to WordPress.com through the plugin. The connection is real; the tool lets it through;
 - OpenSSL, and no migration key stored.
 
