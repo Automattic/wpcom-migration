@@ -110,7 +110,7 @@ class Screen_State {
 			$progress = Migration_Status::progress( $shown );
 
 			$view['state']           = null === $current ? null : $current['state'];
-			$view['started']         = $user_connected && Migration_Start::is_started();
+			$view['started']         = $user_connected && Migration_Start::is_available() && Migration_Start::is_started();
 			$view['assisted']        = null === $current ? null : Migration_Status::is_assisted( $current );
 			$view['source_mismatch'] = Migration_Start::shows_source_mismatch();
 			$view['steps']           = $progress['steps'];
@@ -160,6 +160,13 @@ class Screen_State {
 
 		if ( null !== $reported ) {
 			return self::reported_screen( $reported );
+		}
+
+		// A start from here is under way but the start is now off, as when
+		// WordPress.com switched it off since: send the user on to it, never
+		// to set up a second one.
+		if ( $user_connected && ! Migration_Start::is_available() && Migration_Start::is_started() ) {
+			return 'continue';
 		}
 
 		$has_key = '' !== Key_Page::stored_key();

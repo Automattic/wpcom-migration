@@ -111,7 +111,7 @@ export interface StartAnswer {
 	result: string;
 	code: string;
 	message: string;
-	type: '' | 'success' | 'warning' | 'error';
+	type: '' | 'success' | 'info' | 'warning' | 'error';
 	actions: NoticeAction[];
 	status: ScreenData;
 }

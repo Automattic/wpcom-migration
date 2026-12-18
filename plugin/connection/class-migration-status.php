@@ -20,10 +20,11 @@ use WP_REST_Server;
  * since the answer is theirs: it looks at their sites. Checks certificates
  * whatever the connection's setting, as the start does. Keeps the answer in a
  * transient per user, for as long as WordPress.com says to wait before asking
- * again. A failed fetch counts as unknown, never as no migration, and isn't
- * stored: the next request asks again, so a slow or failed answer doesn't hide
- * the start. The screen's script, given no state, waits RETRY_AFTER before
- * asking again.
+ * again. A failed fetch counts as unknown, never as no migration, and is kept
+ * for the site for FAILED_TTL, so a WordPress.com that can't answer doesn't
+ * slow every load. The request waits SHORT_TIMEOUT unless WordPress.com has
+ * answered a status recently. The screen's script, given no state, waits
+ * RETRY_AFTER before asking again.
  *
  * A 503 with Migration_Start::ROUTES_DISABLED_CODE, or a 404 for a route
  * WordPress.com doesn't have, means its start is switched off.
@@ -129,13 +130,40 @@ class Migration_Status {
 	const MAX_TTL = HOUR_IN_SECONDS;
 
 	/**
-	 * Seconds the request may take. The screen waits for it, but at most once
-	 * per request, and only while no answer is stored; a slow WordPress.com
-	 * answering is better than none: an unknown status offers no start.
+	 * Seconds the request may take once WordPress.com has answered a status
+	 * recently (see Migration_Start::is_confirmed()). The screen waits for it,
+	 * but at most once per request, and only while no answer is stored; a
+	 * slow WordPress.com answering is better than none: an unknown status
+	 * offers no start.
 	 *
 	 * @var int
 	 */
 	const TIMEOUT = 10;
+
+	/**
+	 * Seconds the request may take otherwise, so a WordPress.com that doesn't
+	 * answer barely slows the screen.
+	 *
+	 * @var int
+	 */
+	const SHORT_TIMEOUT = 4;
+
+	/**
+	 * Transient, per site, set when a fetch fails: no answer, or an error
+	 * other than the switch or the old address. While it's set, nobody's
+	 * status is fetched, so a WordPress.com that can't answer doesn't slow
+	 * every load. forget() clears it, so a start or a connect asks again.
+	 *
+	 * @var string
+	 */
+	const FAILED_TRANSIENT = 'wpcom_migration_status_failed';
+
+	/**
+	 * Seconds a failed fetch is kept.
+	 *
+	 * @var int
+	 */
+	const FAILED_TTL = 2 * MINUTE_IN_SECONDS;
 
 	/**
 	 * Hosts whose links the screen follows, and their subdomains.
@@ -368,6 +396,7 @@ class Migration_Status {
 	public static function forget() {
 		unset( self::$statuses[ self::memo_key() ], self::$mismatches[ self::memo_key() ] );
 		delete_transient( self::transient() );
+		delete_transient( self::FAILED_TRANSIENT );
 	}
 
 	/**
@@ -380,6 +409,7 @@ class Migration_Status {
 
 		self::$statuses   = array();
 		self::$mismatches = array();
+		delete_transient( self::FAILED_TRANSIENT );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- No API deletes transients by prefix.
 		$wpdb->query(
@@ -410,20 +440,36 @@ class Migration_Status {
 	}
 
 	/**
-	 * The stored status while it is fresh, else a fetched one. Only an answer
-	 * is stored, never a failure or an old-address refusal.
+	 * The stored status while it is fresh, else a fetched one. An answer is
+	 * stored per user; a failure per site, for FAILED_TTL. An old-address
+	 * refusal isn't stored. A status stored before WordPress.com last said
+	 * its start is off isn't trusted: it may offer a start it no longer has.
 	 *
 	 * @return array|string|null The status, SOURCE_MISMATCH_CODE, or null.
 	 */
 	private static function lookup() {
 		$stored = get_transient( self::transient() );
-		if ( is_array( $stored ) && isset( $stored['status'] ) && is_array( $stored['status'] ) ) {
+		if ( is_array( $stored ) && isset( $stored['status'] ) && is_array( $stored['status'] )
+			&& (int) ( $stored['fetched_at'] ?? 0 ) > Migration_Start::routes_disabled_at() ) {
 			return $stored['status'];
+		}
+
+		if ( false !== get_transient( self::FAILED_TRANSIENT ) ) {
+			return null;
 		}
 
 		$status = self::fetch();
 		if ( is_array( $status ) ) {
-			set_transient( self::transient(), array( 'status' => $status ), self::poll_after( $status ) );
+			set_transient(
+				self::transient(),
+				array(
+					'status'     => $status,
+					'fetched_at' => time(),
+				),
+				self::poll_after( $status )
+			);
+		} elseif ( null === $status && Migration_Start::is_offered_by_wpcom() ) {
+			set_transient( self::FAILED_TRANSIENT, time(), self::FAILED_TTL );
 		}
 
 		return $status;
@@ -446,7 +492,7 @@ class Migration_Status {
 			'2',
 			array(
 				'method'      => 'GET',
-				'timeout'     => self::TIMEOUT,
+				'timeout'     => Migration_Start::is_confirmed() ? self::TIMEOUT : self::SHORT_TIMEOUT,
 				'sslverify'   => true,
 				// The endpoint never redirects.
 				'redirection' => 0,
@@ -468,7 +514,11 @@ class Migration_Status {
 			return $code >= 400 && self::SOURCE_MISMATCH_CODE === $error_code ? self::SOURCE_MISMATCH_CODE : null;
 		}
 
-		return self::trim( json_decode( wp_remote_retrieve_body( $response ), true ) );
+		$status = self::trim( json_decode( wp_remote_retrieve_body( $response ), true ) );
+		if ( null !== $status ) {
+			Migration_Start::note_offered();
+		}
+		return $status;
 	}
 
 	/**

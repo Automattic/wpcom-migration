@@ -1363,8 +1363,9 @@ function wpcom_migration_e2e_start_step( $step ) {
 
 		case 'status-unknown':
 			// No answer isn't no migration: nothing is shown or offered on
-			// the strength of it. Nothing is kept, so the next request asks
-			// again and a WordPress.com answering again offers the start.
+			// the strength of it. No status is kept; the failure is, for the
+			// site, so the next requests don't wait on WordPress.com again
+			// until it runs out. Then an answer offers the start.
 			wpcom_migration_e2e_destination( null );
 			wpcom_migration_e2e_status( 'fail' );
 			$html = wpcom_migration_e2e_render_start_screen();
@@ -1376,12 +1377,20 @@ function wpcom_migration_e2e_start_step( $step ) {
 			}
 			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
 
-			// The next request asks again, past a stored entry that holds no
-			// status.
-			set_transient( Migration_Status::transient(), array( 'status' => null ), MINUTE_IN_SECONDS );
+			// The next request asks nothing while the failure is kept.
 			delete_option( 'wpcom_migration_e2e_status_response' );
 			$memo = new ReflectionProperty( Migration_Status::class, 'statuses' );
 			$memo->setAccessible( true );
+			$memo->setValue( null, array() );
+			if ( null !== Migration_Status::current() ) {
+				throw new RuntimeException( "Step '$step': the kept failure should answer the next request." );
+			}
+			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+
+			// Once it runs out, the next request asks again, past a stored
+			// entry that holds no status.
+			update_option( '_transient_timeout_' . Migration_Status::FAILED_TRANSIENT, time() - 1, false );
+			set_transient( Migration_Status::transient(), array( 'status' => null ), MINUTE_IN_SECONDS );
 			$memo->setValue( null, array() );
 			if ( ! Migration_Status::reports_none() ) {
 				throw new RuntimeException( "Step '$step': the next request should ask again and get an answer." );

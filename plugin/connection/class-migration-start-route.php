@@ -91,7 +91,8 @@ class Migration_Start_Route {
 	 * - code: WordPress.com's error code for a failure, else ''.
 	 * - message: the form handler's notice as plain text, never
 	 *   WordPress.com's own message.
-	 * - type: the notice's type: success, warning or error, or '' for none.
+	 * - type: the notice's type: success, info, warning or error, or '' for
+	 *   none.
 	 * - actions: [ { label, url } ], the links the plain text loses, such as
 	 *   the migration key's.
 	 * - status: the status route's current answer, saving a second request.

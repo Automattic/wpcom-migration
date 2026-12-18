@@ -560,7 +560,7 @@ function wpcom_migration_e2e_multisite_step( $step ) {
 				$left = array();
 				// The upgrade marker stays until uninstall.
 				$options = array_diff( Exporter::GUARDED_OPTIONS, array( Exporter::META_UPGRADED_OPTION ) );
-				foreach ( array_merge( $options, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION, Migration_Start::STARTED_OPTION, Migration_Start::RETRY_SPENT_OPTION, '_transient_' . Migration_Start::ROUTES_DISABLED_TRANSIENT ) ) as $option ) {
+				foreach ( array_merge( $options, array( Exporter::PUBLIC_KEY_EXPIRED_OPTION, Migration_Start::STARTED_OPTION, Migration_Start::RETRY_SPENT_OPTION, Migration_Start::ROUTES_DISABLED_OPTION ) ) as $option ) {
 					if ( false !== get_option( $option ) ) {
 						$left[] = $option;
 					}

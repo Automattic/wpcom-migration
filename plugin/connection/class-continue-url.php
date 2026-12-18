@@ -42,16 +42,19 @@ class Continue_Url {
 	const LEGACY_OPTION = 'wpcom_migration_continue_url';
 
 	/**
-	 * Seconds the request may take while the start is off. Only the button's
-	 * link waits on it, so a slow WordPress.com shouldn't hold up the screen.
+	 * Seconds the request may take unless Migration_Start::is_confirmed():
+	 * with the start off, or before WordPress.com has answered a status. Only
+	 * the button's link waits on it then, so a slow WordPress.com shouldn't
+	 * hold up the screen.
 	 *
 	 * @var int
 	 */
 	const TIMEOUT = 2;
 
 	/**
-	 * Seconds the request may take while the start is on. A slow answer is
-	 * better than none: without one the screen can't offer the start.
+	 * Seconds the request may take while Migration_Start::is_confirmed(). A
+	 * slow answer is better than none: without one the screen can't offer the
+	 * start.
 	 *
 	 * @var int
 	 */
@@ -74,16 +77,16 @@ class Continue_Url {
 	const UNMATCHED_TTL = 15;
 
 	/**
-	 * Seconds a failed fetch is kept while the start is off, so a WordPress.com
-	 * that can't answer doesn't hold up every load.
+	 * Seconds a failed fetch is kept unless Migration_Start::is_confirmed(),
+	 * so a WordPress.com that can't answer doesn't hold up every load.
 	 *
 	 * @var int
 	 */
 	const RETRY_AFTER = 5 * MINUTE_IN_SECONDS;
 
 	/**
-	 * Seconds a failed fetch is kept while the start is on. Short, so one
-	 * failure doesn't hide the start for long.
+	 * Seconds a failed fetch is kept while Migration_Start::is_confirmed().
+	 * Short, so one failure doesn't hide the start for long.
 	 *
 	 * @var int
 	 */
@@ -206,7 +209,7 @@ class Continue_Url {
 			$value['unmatched'] = true;
 			$ttl                = self::UNMATCHED_TTL;
 		} else {
-			$retry_after = Migration_Start::is_available() ? self::START_RETRY_AFTER : self::RETRY_AFTER;
+			$retry_after = Migration_Start::is_confirmed() ? self::START_RETRY_AFTER : self::RETRY_AFTER;
 			$ttl         = null === $destination ? $retry_after : self::MATCHED_TTL;
 		}
 		set_transient( self::transient(), $value, $ttl );
@@ -224,7 +227,7 @@ class Continue_Url {
 		$path = add_query_arg( 'source_url', rawurlencode( home_url() ), '/migration-plugin/destination' );
 		$args = array(
 			'method'      => 'GET',
-			'timeout'     => Migration_Start::is_available() ? self::START_TIMEOUT : self::TIMEOUT,
+			'timeout'     => Migration_Start::is_confirmed() ? self::START_TIMEOUT : self::TIMEOUT,
 			// Each hop gets its own timeout; the endpoint never redirects.
 			'redirection' => 0,
 		);

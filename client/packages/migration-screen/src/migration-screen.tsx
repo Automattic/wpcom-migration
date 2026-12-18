@@ -166,15 +166,10 @@ export function MigrationScreen( { initial }: MigrationScreenProps ) {
 		}
 
 		const answer = outcome.data;
-		// WordPress.com's start is switched off: the server draws the screen
-		// it shows instead, with no notice.
-		if ( answer.result === UNAVAILABLE_RESULT ) {
-			browser.reload();
-			return;
-		}
-
 		const status = answer.status;
-		if ( ! status || ! isDrawn( status.screen ) ) {
+		// WordPress.com's start is switched off: the server draws the screen
+		// it shows instead, with the notice, and loads no script.
+		if ( ! status || ! isDrawn( status.screen ) || answer.result === UNAVAILABLE_RESULT ) {
 			// The server draws that screen, with the notice.
 			const url = new URL( window.location.href );
 			url.searchParams.set( NOTICE_QUERY_ARG, answer.result );

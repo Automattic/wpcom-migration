@@ -225,7 +225,7 @@ class Settings_Page {
 			// Where wp-admin puts notices: above the page, not inside the column.
 			echo '<div class="wpcom-migration-notices">';
 			$this->connection_section->render_result_notice();
-			if ( \Automattic\WPCOM_Migration\Migration_Start::is_available() ) {
+			if ( \Automattic\WPCOM_Migration\Migration_Start::is_enabled() ) {
 				\Automattic\WPCOM_Migration\Migration_Start::render_result_notice();
 			}
 			echo '</div>';

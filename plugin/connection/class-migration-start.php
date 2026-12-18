@@ -176,12 +176,14 @@ class Migration_Start {
 	const NO_ROUTE_CODE = 'rest_no_route';
 
 	/**
-	 * Transient, per site, set while WordPress.com's start is switched off.
-	 * The switch is WordPress.com's, for everyone, so it isn't per user.
+	 * Option, per site, holding when WordPress.com last answered that its
+	 * start is switched off. The switch is WordPress.com's, for everyone, so
+	 * it isn't per user. It outlives ROUTES_DISABLED_TTL, so a status stored
+	 * before it is never trusted again.
 	 *
 	 * @var string
 	 */
-	const ROUTES_DISABLED_TRANSIENT = 'wpcom_migration_start_routes_disabled';
+	const ROUTES_DISABLED_OPTION = 'wpcom_migration_start_routes_disabled';
 
 	/**
 	 * Seconds the plugin trusts that answer before asking again.
@@ -191,8 +193,24 @@ class Migration_Start {
 	const ROUTES_DISABLED_TTL = 5 * MINUTE_IN_SECONDS;
 
 	/**
-	 * Our result for a start WordPress.com has switched off. It has no
-	 * notice: the screen goes back to sending the user to WordPress.com.
+	 * Transient, per site, set when WordPress.com answers a status: its start
+	 * is on. Only then do requests wait for WordPress.com as long as a start
+	 * needs; otherwise they keep to the short waits of the start off.
+	 *
+	 * @var string
+	 */
+	const OFFERED_TRANSIENT = 'wpcom_migration_start_offered';
+
+	/**
+	 * Seconds that answer is trusted.
+	 *
+	 * @var int
+	 */
+	const OFFERED_TTL = 5 * MINUTE_IN_SECONDS;
+
+	/**
+	 * Our result for a start WordPress.com has switched off. Its notice says
+	 * the user can still migrate on WordPress.com.
 	 *
 	 * @var string
 	 */
@@ -231,13 +249,41 @@ class Migration_Start {
 
 	/**
 	 * Whether WordPress.com offers the start: it hasn't answered in the last
-	 * ROUTES_DISABLED_TTL that its start is switched off. Reads only a
-	 * transient.
+	 * ROUTES_DISABLED_TTL that its start is switched off. Reads only an
+	 * option.
 	 *
 	 * @return bool
 	 */
 	public static function is_offered_by_wpcom() {
-		return false === get_transient( self::ROUTES_DISABLED_TRANSIENT );
+		$disabled_at = self::routes_disabled_at();
+		return 0 === $disabled_at || time() - $disabled_at >= self::ROUTES_DISABLED_TTL;
+	}
+
+	/**
+	 * When WordPress.com last answered that its start is switched off, or 0
+	 * for never.
+	 *
+	 * @return int
+	 */
+	public static function routes_disabled_at() {
+		return (int) get_option( self::ROUTES_DISABLED_OPTION, 0 );
+	}
+
+	/**
+	 * Whether the start is available and WordPress.com answered a status in
+	 * the last OFFERED_TTL, so it's worth waiting for its answers.
+	 *
+	 * @return bool
+	 */
+	public static function is_confirmed() {
+		return self::is_available() && false !== get_transient( self::OFFERED_TRANSIENT );
+	}
+
+	/**
+	 * Records that WordPress.com answered a status.
+	 */
+	public static function note_offered() {
+		set_transient( self::OFFERED_TRANSIENT, time(), self::OFFERED_TTL );
 	}
 
 	/**
@@ -269,7 +315,8 @@ class Migration_Start {
 			return false;
 		}
 
-		set_transient( self::ROUTES_DISABLED_TRANSIENT, time(), self::ROUTES_DISABLED_TTL );
+		update_option( self::ROUTES_DISABLED_OPTION, time(), false );
+		delete_transient( self::OFFERED_TRANSIENT );
 		return true;
 	}
 
@@ -595,7 +642,8 @@ class Migration_Start {
 	public static function forget_all() {
 		self::forget();
 		delete_option( self::RETRY_SPENT_OPTION );
-		delete_transient( self::ROUTES_DISABLED_TRANSIENT );
+		delete_option( self::ROUTES_DISABLED_OPTION );
+		delete_transient( self::OFFERED_TRANSIENT );
 	}
 
 	/**
@@ -604,7 +652,7 @@ class Migration_Start {
 	public function handle_start() {
 		$this->authorize();
 
-		if ( ! self::is_available() ) {
+		if ( ! self::is_enabled() ) {
 			wp_safe_redirect( Connect_Page::page_url() );
 			exit;
 		}
@@ -612,13 +660,6 @@ class Migration_Start {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- authorize() checked it.
 		$kind    = sanitize_key( wp_unslash( $_POST[ self::KIND_FIELD ] ?? '' ) );
 		$outcome = self::attempt( $kind );
-
-		// As with the start off: back to the screen, with no notice.
-		if ( self::UNAVAILABLE_RESULT === $outcome['result'] ) {
-			wp_safe_redirect( Connect_Page::page_url() );
-			exit;
-		}
-
 		self::redirect_with_notice( $outcome['result'], $outcome['code'] );
 	}
 
@@ -897,8 +938,9 @@ class Migration_Start {
 	 *
 	 * @param string $result The result from attempt().
 	 * @param string $code   Error code for a failure, or ''.
-	 * @return array|null { type: success|warning|error, message: escaped HTML,
-	 *                    actions: [ { label, url } ] }, or null for none.
+	 * @return array|null { type: success|info|warning|error, message:
+	 *                    escaped HTML, actions: [ { label, url } ] }, or
+	 *                    null for none.
 	 *                    actions repeat the message's key link for a script,
 	 *                    which shows the message as plain text.
 	 */
@@ -925,6 +967,9 @@ class Migration_Start {
 		} elseif ( 'not_connected' === $result ) {
 			$message = esc_html__( 'Connect this site to WordPress.com before you migrate it.', 'wpcom-migration' );
 			$type    = 'error';
+		} elseif ( self::UNAVAILABLE_RESULT === $result ) {
+			$message = esc_html__( 'Starting a migration from here isn\'t available right now. You can still migrate on WordPress.com.', 'wpcom-migration' );
+			$type    = 'info';
 		} elseif ( 'not_offered' === $result ) {
 			$message = esc_html__( 'The migration can\'t be started from here right now. Follow the steps below instead.', 'wpcom-migration' );
 			$type    = 'warning';
@@ -1073,7 +1118,7 @@ class Migration_Start {
 	 * Redirects back to the screen with a result code and exits.
 	 *
 	 * @param string $result One of started, not_connected, not_offered,
-	 *                       failed or refused.
+	 *                       unavailable, failed or refused.
 	 * @param string $code   Error code to show alongside a failure, if any.
 	 */
 	private static function redirect_with_notice( $result, $code = '' ) {
