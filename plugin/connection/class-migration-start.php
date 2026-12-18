@@ -168,6 +168,14 @@ class Migration_Start {
 	const ROUTES_DISABLED_CODE = 'migration_plugin_routes_disabled';
 
 	/**
+	 * WordPress's code, with a 404, for a route WordPress.com doesn't have
+	 * yet. Its start is off then too.
+	 *
+	 * @var string
+	 */
+	const NO_ROUTE_CODE = 'rest_no_route';
+
+	/**
 	 * Transient, per site, set while WordPress.com's start is switched off.
 	 * The switch is WordPress.com's, for everyone, so it isn't per user.
 	 *
@@ -245,14 +253,19 @@ class Migration_Start {
 
 	/**
 	 * Records an answer from WordPress.com, if it says its start is switched
-	 * off: a 503 with ROUTES_DISABLED_CODE.
+	 * off: a 503 with ROUTES_DISABLED_CODE, or a 404 with NO_ROUTE_CODE or no
+	 * code, for a route it doesn't have. Any other answer, such as a 401 for
+	 * a bad signature, isn't the switch.
 	 *
 	 * @param int    $http The HTTP status.
-	 * @param string $code The error code, or ''.
+	 * @param string $code The error code, or '' for none.
 	 * @return bool Whether it said so.
 	 */
 	public static function note_routes_disabled( $http, $code ) {
-		if ( 503 !== (int) $http || self::ROUTES_DISABLED_CODE !== $code ) {
+		$http = (int) $http;
+		$off  = ( 503 === $http && self::ROUTES_DISABLED_CODE === $code )
+			|| ( 404 === $http && in_array( $code, array( self::NO_ROUTE_CODE, '' ), true ) );
+		if ( ! $off ) {
 			return false;
 		}
 
@@ -788,7 +801,11 @@ class Migration_Start {
 	 */
 	private static function is_routes_disabled( WP_Error $error ) {
 		$data = $error->get_error_data();
-		return self::note_routes_disabled( is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0, (string) $error->get_error_code() );
+		$http = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
+		$code = (string) $error->get_error_code();
+
+		// start() names an answer with no code by its status.
+		return self::note_routes_disabled( $http, 'wpcom_http_' . $http === $code ? '' : $code );
 	}
 
 	/**

@@ -25,9 +25,10 @@ use WP_REST_Server;
  * the start. The screen's script, given no state, waits RETRY_AFTER before
  * asking again.
  *
- * A 503 with Migration_Start::ROUTES_DISABLED_CODE means WordPress.com's start
- * is switched off. Migration_Start records it for the site, and nothing is
- * asked again until that record runs out.
+ * A 503 with Migration_Start::ROUTES_DISABLED_CODE, or a 404 for a route
+ * WordPress.com doesn't have, means its start is switched off.
+ * Migration_Start records it for the site, and nothing is asked again until
+ * that record runs out.
  *
  * A SOURCE_MISMATCH_CODE refusal means WordPress.com has an old address for
  * this site, as after a domain change. Where a start could be offered, the

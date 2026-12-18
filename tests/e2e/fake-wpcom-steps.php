@@ -81,6 +81,7 @@ function wpcom_migration_e2e_fake_wpcom_step( $step ) {
 				'start_timeout'                      => 'start',
 				'source_mismatch'                    => 'source_mismatch',
 				'routes_disabled'                    => 'set_up',
+				'routes_missing'                     => 'set_up',
 				'status_error'                       => 'set_up',
 			);
 			wpcom_migration_e2e_expect_equals( array_keys( wpcom_migration_fake_scenarios() ), array_keys( $expected ), $step );
@@ -92,12 +93,14 @@ function wpcom_migration_e2e_fake_wpcom_step( $step ) {
 
 		case 'routes-disabled':
 			// The plugin remembers the switch until the scenario changes.
-			wpcom_migration_e2e_fake_switch( 'routes_disabled' );
-			wpcom_migration_e2e_fake_expect_screen( 'set_up', $step );
-			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
-			wpcom_migration_e2e_fake_switch( 'none' );
-			wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), $step );
-			wpcom_migration_e2e_fake_expect_screen( 'start', $step );
+			foreach ( array( 'routes_disabled', 'routes_missing' ) as $scenario ) {
+				wpcom_migration_e2e_fake_switch( $scenario );
+				wpcom_migration_e2e_fake_expect_screen( 'set_up', "$step: $scenario" );
+				wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), "$step: $scenario" );
+				wpcom_migration_e2e_fake_switch( 'none' );
+				wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), "$step: $scenario" );
+				wpcom_migration_e2e_fake_expect_screen( 'start', "$step: $scenario" );
+			}
 			break;
 
 		case 'refused':

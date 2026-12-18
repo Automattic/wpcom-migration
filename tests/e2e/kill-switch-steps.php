@@ -122,13 +122,45 @@ function wpcom_migration_e2e_kill_switch_step( $step ) {
 			}
 			break;
 
+		case 'missing-route':
+			// A route WordPress.com doesn't have yet is its start switched
+			// off too: a 404 with rest_no_route, or with no body.
+			foreach ( array( wpcom_migration_e2e_ks_error( Migration_Start::NO_ROUTE_CODE, 404 ), '' ) as $body ) {
+				wpcom_migration_e2e_ks_forget();
+				wpcom_migration_e2e_status( $body, 404 );
+				$page = wpcom_migration_e2e_ks_load();
+				wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+				wpcom_migration_e2e_ks_expect_start_off( $page, $step );
+				wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
+			}
+
+			// The same on the start, with no notice.
+			foreach ( array( wpcom_migration_e2e_ks_error( Migration_Start::NO_ROUTE_CODE, 404 ), null ) as $body ) {
+				wpcom_migration_e2e_ks_forget();
+				wpcom_migration_e2e_status( null );
+				wpcom_migration_e2e_destination( null );
+				update_option( 'wpcom_migration_e2e_start_status', 404 );
+				update_option( 'wpcom_migration_e2e_start_response', null === $body ? '' : wp_json_encode( $body ) );
+				$data = wpcom_migration_e2e_expect_start_answer( Migration_Start::UNAVAILABLE_RESULT, '', $step );
+				wpcom_migration_e2e_expect_equals( array( '', 'set_up' ), array( $data['message'], $data['status']['screen'] ), $step );
+				wpcom_migration_e2e_expect_requests( 'start', 1, $step );
+				wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
+			}
+			delete_option( 'wpcom_migration_e2e_start_status' );
+			delete_option( 'wpcom_migration_e2e_start_response' );
+			break;
+
 		case 'not-the-switch':
-			// Only a 503 with the code is the switch: not a timeout, nor
-			// another 503, nor the code with another status.
+			// Only a 503 with the code, or a 404 for a missing route, is the
+			// switch: not a timeout, another 503, the code with another
+			// status, another 404, or a 401 for a bad signature.
 			$answers = array(
 				array( 'fail', 200 ),
 				array( wpcom_migration_e2e_ks_error( 'internal_server_error', 503 ), 503 ),
 				array( wpcom_migration_e2e_ks_error( Migration_Start::ROUTES_DISABLED_CODE, 500 ), 500 ),
+				array( wpcom_migration_e2e_ks_error( 'rest_post_invalid_id', 404 ), 404 ),
+				array( wpcom_migration_e2e_ks_error( 'rest_forbidden', 401 ), 401 ),
+				array( '', 401 ),
 			);
 			foreach ( $answers as $answer ) {
 				wpcom_migration_e2e_ks_forget();
@@ -145,6 +177,16 @@ function wpcom_migration_e2e_kill_switch_step( $step ) {
 			wpcom_migration_e2e_expect_equals( 'failed', Migration_Start::attempt( 'start' )['result'], $step );
 			delete_option( 'wpcom_migration_e2e_start_response' );
 			wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), $step );
+
+			// Nor a start refused with a 401 or another 404.
+			foreach ( array( array( 401, 'rest_forbidden' ), array( 404, 'rest_post_invalid_id' ) ) as $answer ) {
+				wpcom_migration_e2e_status( null );
+				wpcom_migration_e2e_answer( $answer[0], wpcom_migration_e2e_ks_error( $answer[1], $answer[0] ) );
+				wpcom_migration_e2e_expect_equals( $answer[1], Migration_Start::attempt( 'start' )['code'], $step );
+				wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), $step );
+			}
+			delete_option( 'wpcom_migration_e2e_start_status' );
+			delete_option( 'wpcom_migration_e2e_start_response' );
 			break;
 
 		case 'start-off-route':
