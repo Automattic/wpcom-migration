@@ -61,11 +61,9 @@ Switching scenario clears the tool's own state and what the plugin stored: the s
 | `preview_site_limit_reached`, `preview_site_unavailable`, `preview_site_blocked`, `preview_site_rate_limited`, `preview_site_busy`, `migration_plugin_start_in_progress` | Start: Migrate | `/start` refuses with that code and its HTTP status (409, 403, 403, 429, 409, 409) |
 | `start_timeout` | Start: Migrate | `/start` fails as a timeout |
 | `start_unauthorized` | Start: Migrate | `/start` answers 401 `invalid_token`: a failure worth trying again |
-| `start_clock_wrong` | Start: Migrate | `/start` answers 401 with a `Date` header an hour behind: the screen says to check the site's clock |
 | `source_mismatch` | Old address | 403 on `/status`, 409 on `/start` |
 | `routes_disabled` | Set up on WordPress.com first, as with the start off | 503 `migration_plugin_routes_disabled` on `/status` and `/start`. The plugin then shows the start-off screens for 5 minutes, without Migrate or the browser script, and asks nothing until then. Switching scenario clears that |
 | `routes_missing` | Set up on WordPress.com first, as with the start off | 404 `rest_no_route` on `/status` and `/start`, as before WordPress.com has the routes. The same as `routes_disabled` |
 | `status_error` | Set up on WordPress.com first | 500 on `/status` |
-| `clock_wrong` | Continue on WordPress.com, saying to check the site's clock | 401 `invalid_signature` "The timestamp is too old." on every request, with no `Date` header |
 
 The e2e scenario `fake-wpcom` checks each scenario's first screen from this table.

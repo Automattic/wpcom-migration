@@ -225,38 +225,6 @@ class Migration_Start {
 	const COMPLETED_RESULT = 'completed';
 
 	/**
-	 * Our code for a start WordPress.com turned down with a 401 while this
-	 * site's clock is wrong (see note_clock()).
-	 *
-	 * @var string
-	 */
-	const CLOCK_CODE = 'site_clock_wrong';
-
-	/**
-	 * Most seconds this site's clock may differ from WordPress.com's before
-	 * a 401 is put down to it.
-	 *
-	 * @var int
-	 */
-	const CLOCK_SKEW = 5 * MINUTE_IN_SECONDS;
-
-	/**
-	 * Transient, per site, set when a 401 from WordPress.com says this
-	 * site's clock is wrong, and cleared by any other 401 or a success. The
-	 * screen says so while it's set.
-	 *
-	 * @var string
-	 */
-	const CLOCK_TRANSIENT = 'wpcom_migration_clock_wrong';
-
-	/**
-	 * Seconds that answer is trusted.
-	 *
-	 * @var int
-	 */
-	const CLOCK_TTL = 5 * MINUTE_IN_SECONDS;
-
-	/**
 	 * Whether a start failed in this request, after which it asks
 	 * WordPress.com nothing more.
 	 *
@@ -360,57 +328,6 @@ class Migration_Start {
 		update_option( self::ROUTES_DISABLED_OPTION, time(), false );
 		delete_transient( self::OFFERED_TRANSIENT );
 		return true;
-	}
-
-	/**
-	 * Records whether an answer from WordPress.com says this site's clock is
-	 * wrong, which spoils the timestamp every signed request carries: a 401
-	 * whose Date header is more than CLOCK_SKEW from time(), or, without a
-	 * usable Date header, a 401 refusing the signature as too old. Any other
-	 * 401, or a success, clears the record.
-	 *
-	 * @param array|\WP_Error $response The response.
-	 * @return bool Whether it said so.
-	 */
-	public static function note_clock( $response ) {
-		if ( is_wp_error( $response ) ) {
-			return false;
-		}
-
-		$http = (int) wp_remote_retrieve_response_code( $response );
-		if ( 401 !== $http ) {
-			if ( $http >= 200 && $http < 300 && self::is_clock_wrong() ) {
-				delete_transient( self::CLOCK_TRANSIENT );
-			}
-			return false;
-		}
-
-		$date = wp_remote_retrieve_header( $response, 'date' );
-		$time = is_string( $date ) && '' !== $date ? strtotime( $date ) : false;
-		if ( false !== $time && $time > 0 ) {
-			$wrong = abs( time() - $time ) > self::CLOCK_SKEW;
-		} else {
-			$answer = json_decode( wp_remote_retrieve_body( $response ), true );
-			$wrong  = is_array( $answer ) && 'invalid_signature' === ( $answer['code'] ?? '' )
-				&& 'The timestamp is too old.' === ( $answer['message'] ?? '' );
-		}
-
-		if ( $wrong ) {
-			set_transient( self::CLOCK_TRANSIENT, time(), self::CLOCK_TTL );
-		} elseif ( self::is_clock_wrong() ) {
-			delete_transient( self::CLOCK_TRANSIENT );
-		}
-		return $wrong;
-	}
-
-	/**
-	 * Whether WordPress.com recently turned down a request because this
-	 * site's clock is wrong.
-	 *
-	 * @return bool
-	 */
-	public static function is_clock_wrong() {
-		return false !== get_transient( self::CLOCK_TRANSIENT );
 	}
 
 	/**
@@ -729,15 +646,14 @@ class Migration_Start {
 	}
 
 	/**
-	 * Deletes the records of a start, of a spent retry, of WordPress.com's
-	 * start being switched off and of a wrong clock. Runs on deactivation.
+	 * Deletes the records of a start, of a spent retry and of WordPress.com's
+	 * start being switched off. Runs on deactivation.
 	 */
 	public static function forget_all() {
 		self::forget();
 		delete_option( self::RETRY_SPENT_OPTION );
 		delete_option( self::ROUTES_DISABLED_OPTION );
 		delete_transient( self::OFFERED_TRANSIENT );
-		delete_transient( self::CLOCK_TRANSIENT );
 	}
 
 	/**
@@ -768,8 +684,7 @@ class Migration_Start {
 	 *               not_offered, unavailable (WordPress.com's start is
 	 *               switched off), completed (the migration already
 	 *               completed), failed (retry may help) or refused; code is
-	 *               WordPress.com's error code for a failure, CLOCK_CODE for
-	 *               a 401 while this site's clock is wrong, or
+	 *               WordPress.com's error code for a failure, or
 	 *               RETRY_UNAVAILABLE_CODE when it won't try a failed one
 	 *               again, else ''.
 	 */
@@ -913,15 +828,12 @@ class Migration_Start {
 			return new WP_Error( self::timed_out( $response ) ? 'wpcom_timeout' : 'wpcom_unreachable', $response->get_error_message(), array( 'transport_code' => $response->get_error_code() ) );
 		}
 
-		$code        = (int) wp_remote_retrieve_response_code( $response );
-		$answer      = json_decode( wp_remote_retrieve_body( $response ), true );
-		$clock_wrong = self::note_clock( $response );
+		self::note_time( $response );
+		$code   = (int) wp_remote_retrieve_response_code( $response );
+		$answer = json_decode( wp_remote_retrieve_body( $response ), true );
 
 		if ( $code >= 400 ) {
 			$error_code = is_array( $answer ) && isset( $answer['code'] ) && is_string( $answer['code'] ) ? sanitize_key( $answer['code'] ) : 'wpcom_http_' . $code;
-			if ( $clock_wrong ) {
-				$error_code = self::CLOCK_CODE;
-			}
 
 			return new WP_Error( $error_code, '', array( 'status' => $code ) );
 		}
@@ -976,6 +888,18 @@ class Migration_Start {
 	}
 
 	/**
+	 * Keeps the clock offset requests are signed with in step with
+	 * WordPress.com's Date header, as the connection package does for its own
+	 * requests but not for ones that insist on certificate checks. A site
+	 * whose clock is off then signs the next request right, after a 401.
+	 *
+	 * @param array $response A response from WordPress.com.
+	 */
+	public static function note_time( $response ) {
+		Client::set_time_diff( $response );
+	}
+
+	/**
 	 * Filters jetpack_client_verify_ssl_certs for the start's request. Its
 	 * own callback, so removing it leaves any the site added in place.
 	 *
@@ -988,8 +912,9 @@ class Migration_Start {
 	/**
 	 * Whether trying again may help: WordPress.com was unreachable, failed,
 	 * gave an unexpected answer, didn't accept the request's signature (a
-	 * 401), asked to be asked later, or refused with one of RETRYABLE_CODES.
-	 * Only the user retries; nothing here does.
+	 * 401, as when this site's clock is off; see note_time()), asked to be
+	 * asked later, or refused with one of RETRYABLE_CODES. Only the user
+	 * retries; nothing here does.
 	 *
 	 * @param WP_Error $error Why the start failed.
 	 * @return bool
@@ -1129,10 +1054,6 @@ class Migration_Start {
 	 * @return string Escaped HTML.
 	 */
 	private static function explain_refusal( $code ) {
-		if ( self::CLOCK_CODE === $code ) {
-			return self::clock_message();
-		}
-
 		if ( 'preview_site_limit_reached' === $code ) {
 			return '<strong>' . esc_html__( 'WordPress.com can\'t create another preview site for your account.', 'wpcom-migration' ) . '</strong> '
 				. sprintf(
@@ -1201,31 +1122,6 @@ class Migration_Start {
 		}
 
 		return '';
-	}
-
-	/**
-	 * Renders a notice while is_clock_wrong(), unless the start's notice
-	 * already says it.
-	 */
-	public static function render_clock_notice() {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A fixed value hides a read-only notice.
-		$code = sanitize_key( wp_unslash( $_GET[ self::CODE_QUERY_ARG ] ?? '' ) );
-		if ( ! self::is_clock_wrong() || self::CLOCK_CODE === $code ) {
-			return;
-		}
-
-		echo '<div class="notice notice-error inline"><p>' . wp_kses_post( self::clock_message() ) . '</p></div>';
-	}
-
-	/**
-	 * The message for a request WordPress.com turned down because this
-	 * site's clock is wrong.
-	 *
-	 * @return string Escaped HTML.
-	 */
-	private static function clock_message() {
-		return '<strong>' . esc_html__( 'This site\'s clock is wrong, so WordPress.com can\'t accept its requests.', 'wpcom-migration' ) . '</strong> '
-			. esc_html__( 'Check the time on your site\'s server, or ask your web host to correct it, then try again.', 'wpcom-migration' );
 	}
 
 	/**

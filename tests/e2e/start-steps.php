@@ -41,8 +41,6 @@ const WPCOM_MIGRATION_E2E_BLOG_ID_STARTED = 4242;
 const WPCOM_MIGRATION_E2E_PROGRESS = 'class="wpcom-migration-progress-panel"';
 // Where WordPress.com's status sends the user to follow the migration.
 const WPCOM_MIGRATION_E2E_MANAGE_URL = 'https://my.wordpress.com/sites/preview-e2e.wordpress.com';
-// The wrong-clock notice's first sentence, as the screen prints it.
-const WPCOM_MIGRATION_E2E_CLOCK_WRONG = '<strong>This site&#39;s clock is wrong, so WordPress.com can&#39;t accept its requests.</strong>';
 
 /**
  * Runs one step.
@@ -396,113 +394,44 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_not_contains( $html, 'may still be starting', $step );
 			break;
 
-		case 'start-clock-wrong':
-			// WordPress.com turns the signature down, its Date an hour off.
+		case 'clock-off':
+			// Signed with a stale clock offset, the start is turned down with a
+			// 401 worth trying again. Its Date header puts the offset right, so
+			// trying again starts.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			Jetpack_Options::update_option( 'time_diff', -HOUR_IN_SECONDS );
 			wpcom_migration_e2e_status( null );
 			wpcom_migration_e2e_destination( null );
-			wpcom_migration_e2e_unauthorized( 'start', 'invalid_signature', 'The timestamp is too old.', -HOUR_IN_SECONDS );
-			wpcom_migration_e2e_post_start(); // Redirects and exits.
-			throw new RuntimeException( "Step '$step': the handler should redirect." );
-
-		case 'assert-clock-wrong':
-			// The plugin's own words, once, and trying again stays open: a 401
-			// is never the switch.
-			wpcom_migration_e2e_expect_redirect( 'failed', Migration_Start::CLOCK_CODE, $step );
-			wpcom_migration_e2e_expect_not_started( $step );
-			wpcom_migration_e2e_expect_equals( array( true, true ), array( Migration_Start::is_offered_by_wpcom(), Migration_Start::is_clock_wrong() ), $step );
-			// The status and destination fail the same way, so the screen's own
-			// notice shows too, but not twice.
-			wpcom_migration_e2e_unauthorized( 'status', 'invalid_signature', 'The timestamp is too old.', -HOUR_IN_SECONDS );
-			wpcom_migration_e2e_unauthorized( 'destination', 'invalid_signature', 'The timestamp is too old.', -HOUR_IN_SECONDS );
-			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = 'failed';
-			$_GET[ Migration_Start::CODE_QUERY_ARG ]   = Migration_Start::CLOCK_CODE;
-			$html                                      = wpcom_migration_e2e_render_start_screen();
-			wpcom_migration_e2e_expect_contains( $html, '<div class="notice notice-error inline is-dismissible"><p>' . WPCOM_MIGRATION_E2E_CLOCK_WRONG, $step );
-			wpcom_migration_e2e_expect_equals( 1, substr_count( $html, WPCOM_MIGRATION_E2E_CLOCK_WRONG ), $step );
-			wpcom_migration_e2e_expect_not_contains( $html, 'The timestamp is too old.', $step );
-			unset( $_GET[ Migration_Start::NOTICE_QUERY_ARG ], $_GET[ Migration_Start::CODE_QUERY_ARG ] );
-			wpcom_migration_e2e_expect_equals( 1, substr_count( wpcom_migration_e2e_render_start_screen(), WPCOM_MIGRATION_E2E_CLOCK_WRONG ), $step );
-			wpcom_migration_e2e_answer_default( 'status' );
-			wpcom_migration_e2e_answer_default( 'destination' );
-
-			// Any other 401 is a failure worth trying again, with its code.
-			wpcom_migration_e2e_unauthorized( 'start', 'invalid_token', 'Bad token.', 30 );
+			wpcom_migration_e2e_unauthorized( 'start', 'invalid_signature', 'Bad signature.', 0 );
 			wpcom_migration_e2e_expect_equals(
 				array(
 					'result' => 'failed',
-					'code'   => 'invalid_token',
+					'code'   => 'invalid_signature',
 				),
 				Migration_Start::attempt( 'start' ),
 				$step
 			);
-			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_clock_wrong(), $step );
-			wpcom_migration_e2e_expect_contains( Migration_Start::notice( 'failed', 'invalid_token' )['message'], 'Try again in a moment.', $step );
-
-			// Without a Date header, only the too-old refusal is the clock.
-			wpcom_migration_e2e_unauthorized( 'start', 'invalid_signature', 'The signature is invalid.', null );
-			wpcom_migration_e2e_expect_equals( 'invalid_signature', Migration_Start::attempt( 'start' )['code'], $step );
-			wpcom_migration_e2e_unauthorized( 'start', 'invalid_signature', 'The timestamp is too old.', null );
-			wpcom_migration_e2e_expect_equals( Migration_Start::CLOCK_CODE, Migration_Start::attempt( 'start' )['code'], $step );
-			wpcom_migration_e2e_expect_not_started( $step );
-			wpcom_migration_e2e_answer_default( 'start' );
-			delete_transient( Migration_Start::CLOCK_TRANSIENT );
-			break;
-
-		case 'clock-wrong-status':
-			// A 401 on the status or the destination is no answer: no start
-			// is offered, and the switch stays on. A wrong clock shows.
-			wpcom_migration_e2e_unauthorized( 'status', 'invalid_signature', 'Bad.', 10 * MINUTE_IN_SECONDS );
-			wpcom_migration_e2e_unauthorized( 'destination', 'invalid_signature', 'Bad.', 10 * MINUTE_IN_SECONDS );
-			$html = wpcom_migration_e2e_render_start_screen();
-			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
-			wpcom_migration_e2e_expect_requests( 'destination', 1, $step );
-			wpcom_migration_e2e_expect_not_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
-			wpcom_migration_e2e_expect_contains( $html, '<div class="notice notice-error inline"><p>' . WPCOM_MIGRATION_E2E_CLOCK_WRONG, $step );
+			wpcom_migration_e2e_expect_time_diff( $step );
 			wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), $step );
+			wpcom_migration_e2e_expect_not_started( $step );
 
-			// Within five minutes, a 401 isn't the clock, and clears the record.
-			wpcom_migration_e2e_unauthorized( 'status', 'invalid_signature', 'Bad.', 4 * MINUTE_IN_SECONDS );
-			wpcom_migration_e2e_unauthorized( 'destination', 'invalid_signature', 'Bad.', 4 * MINUTE_IN_SECONDS );
-			wpcom_migration_e2e_expect_not_contains( wpcom_migration_e2e_render_start_screen(), WPCOM_MIGRATION_E2E_CLOCK_WRONG, $step );
+			wpcom_migration_e2e_answer_default( 'start' );
+			wpcom_migration_e2e_answer( 201, array( 'state' => 'creating_site' ) );
+			wpcom_migration_e2e_expect_equals( 'started', Migration_Start::attempt( 'start' )['result'], $step );
+			Migration_Start::forget();
+			wpcom_migration_e2e_answer_default( 'start' );
 
-			// Without a Date header, a refusal as too old.
-			wpcom_migration_e2e_unauthorized( 'status', 'invalid_signature', 'Bad.', null );
-			wpcom_migration_e2e_unauthorized( 'destination', 'invalid_signature', 'The timestamp is too old.', null );
-			$html = wpcom_migration_e2e_render_start_screen();
-			wpcom_migration_e2e_expect_contains( $html, WPCOM_MIGRATION_E2E_CLOCK_WRONG, $step );
-			wpcom_migration_e2e_expect_not_contains( $html, 'The timestamp is too old.', $step );
-
-			// An answer clears it.
-			wpcom_migration_e2e_answer_default( 'status' );
-			wpcom_migration_e2e_answer_default( 'destination' );
-			$html = wpcom_migration_e2e_render_start_screen();
-			wpcom_migration_e2e_expect_not_contains( $html, WPCOM_MIGRATION_E2E_CLOCK_WRONG, $step );
-			wpcom_migration_e2e_expect_contains( $html, 'value="' . Migration_Start::START_ACTION . '"', $step );
-
-			// A Date header wins over the message; only a 401 counts.
-			$response = static function ( $http, $date, $message ) {
-				return array(
-					'headers'  => null === $date ? array() : array( 'date' => $date ),
-					'body'     => wp_json_encode(
-						array(
-							'code'    => 'invalid_signature',
-							'message' => $message,
-						)
-					),
-					'response' => array( 'code' => $http ),
-				);
-			};
-			$skewed   = gmdate( 'D, d M Y H:i:s', time() + HOUR_IN_SECONDS ) . ' GMT';
-			$cases    = array(
-				array( $response( 401, 'not a date', 'The timestamp is too old.' ), true ),
-				array( $response( 401, gmdate( 'D, d M Y H:i:s' ) . ' GMT', 'The timestamp is too old.' ), false ),
-				array( $response( 401, $skewed, 'The signature is invalid.' ), true ),
-				array( $response( 403, $skewed, 'The timestamp is too old.' ), false ),
-			);
-			foreach ( $cases as $i => $case ) {
-				wpcom_migration_e2e_expect_equals( $case[1], Migration_Start::note_clock( $case[0] ), "$step: case $i" );
+			// The status and the destination put it right too, whatever they
+			// answer.
+			foreach ( array( 'status', 'destination' ) as $endpoint ) {
+				Jetpack_Options::update_option( 'time_diff', -HOUR_IN_SECONDS );
+				wpcom_migration_e2e_unauthorized( $endpoint, 'invalid_signature', 'Bad signature.', 0 );
+				wpcom_migration_e2e_render_start_screen();
+				wpcom_migration_e2e_expect_requests( $endpoint, 1, "$step: $endpoint" );
+				wpcom_migration_e2e_expect_time_diff( "$step: $endpoint" );
+				wpcom_migration_e2e_answer_default( $endpoint );
 			}
-			delete_transient( Migration_Start::CLOCK_TRANSIENT );
+			Jetpack_Options::delete_option( 'time_diff' );
 			break;
 
 		case 'start-completed':
@@ -2628,6 +2557,20 @@ function wpcom_migration_e2e_unauthorized( $endpoint, $code, $message, $offset )
 	update_option( $prefix . '_requests', 0 );
 	Continue_Url::forget();
 	Migration_Status::forget();
+}
+
+/**
+ * Fails unless the clock offset requests are signed with matches the Date
+ * header WordPress.com last sent, which is this site's own time.
+ *
+ * @param string $step Step name, for the message.
+ * @throws RuntimeException When it doesn't.
+ */
+function wpcom_migration_e2e_expect_time_diff( $step ) {
+	$diff = (int) Jetpack_Options::get_option( 'time_diff' );
+	if ( abs( $diff ) > 5 ) {
+		throw new RuntimeException( "Step '$step': the clock offset should follow WordPress.com's Date header, got $diff." );
+	}
 }
 
 /**

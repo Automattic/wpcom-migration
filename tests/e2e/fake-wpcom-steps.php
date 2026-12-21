@@ -81,12 +81,10 @@ function wpcom_migration_e2e_fake_wpcom_step( $step ) {
 				'migration_plugin_start_in_progress' => 'start',
 				'start_timeout'                      => 'start',
 				'start_unauthorized'                 => 'start',
-				'start_clock_wrong'                  => 'start',
 				'source_mismatch'                    => 'source_mismatch',
 				'routes_disabled'                    => 'set_up',
 				'routes_missing'                     => 'set_up',
 				'status_error'                       => 'set_up',
-				'clock_wrong'                        => 'continue',
 			);
 			wpcom_migration_e2e_expect_equals( array_keys( wpcom_migration_fake_scenarios() ), array_keys( $expected ), $step );
 			foreach ( $expected as $scenario => $screen ) {
@@ -178,20 +176,16 @@ function wpcom_migration_e2e_fake_wpcom_step( $step ) {
 			wpcom_migration_e2e_fake_expect_screen( 'start', $step );
 			break;
 
-		case 'completed-and-clock':
+		case 'completed':
 			// Migrate answered with a completed migration shows it, never a start.
 			wpcom_migration_e2e_fake_switch( 'start_completed' );
 			wpcom_migration_e2e_expect_equals( Migration_Start::COMPLETED_RESULT, Migration_Start::attempt( 'start' )['result'], $step );
 			wpcom_migration_e2e_fake_expect_screen( 'preview', $step );
 			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_started(), $step );
 
-			// A wrong clock, on Migrate and on every request.
-			wpcom_migration_e2e_fake_switch( 'start_clock_wrong' );
-			wpcom_migration_e2e_expect_equals( Migration_Start::CLOCK_CODE, Migration_Start::attempt( 'start' )['code'], $step );
-			wpcom_migration_e2e_fake_switch( 'clock_wrong' );
-			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_render_start_screen(), 'This site&#39;s clock is wrong', $step );
-			wpcom_migration_e2e_fake_switch( 'none' );
-			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_clock_wrong(), $step );
+			// A 401 is worth trying again.
+			wpcom_migration_e2e_fake_switch( 'start_unauthorized' );
+			wpcom_migration_e2e_expect_equals( 'failed', Migration_Start::attempt( 'start' )['result'], $step );
 			break;
 
 		default:

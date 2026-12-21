@@ -240,8 +240,7 @@ class Continue_Url {
 			return null;
 		}
 
-		// A 401 is no answer, but may say this site's clock is wrong.
-		Migration_Start::note_clock( $response );
+		Migration_Start::note_time( $response );
 		if ( 200 !== wp_remote_retrieve_response_code( $response ) ) {
 			return null;
 		}
