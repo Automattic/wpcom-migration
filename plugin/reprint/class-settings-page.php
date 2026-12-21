@@ -53,7 +53,7 @@ class Settings_Page {
 	private $connection_section = null;
 
 	/**
-	 * Registers the screen, its styles and its notice suppression.
+	 * Registers the screen, its styles, its reload and its notice suppression.
 	 *
 	 * @param string $plugin_file Absolute path of the plugin's main file.
 	 */
@@ -63,6 +63,7 @@ class Settings_Page {
 		add_action( 'admin_menu', array( $this, 'add_admin_menu' ), 20 );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_head', array( $this, 'remove_admin_notices' ), 3 );
+		add_action( 'admin_head', array( $this, 'print_refresh' ) );
 	}
 
 	/**
@@ -154,20 +155,24 @@ class Settings_Page {
 		}
 
 		self::enqueue_styles( $this->plugin_file );
-
-		if ( self::draws_in_browser() ) {
-			\Automattic\WPCOM_Migration\Migration_Screen::enqueue();
-		}
 	}
 
 	/**
-	 * Whether the browser script draws the screen; see Migration_Screen.
-	 *
-	 * @return bool
+	 * Prints a meta refresh on the screen while it waits for WordPress.com,
+	 * after the seconds Screen_State gives. It needs no JavaScript, and
+	 * reloads the plain screen, without a form's notice.
 	 */
-	private static function draws_in_browser() {
-		return class_exists( \Automattic\WPCOM_Migration\Migration_Screen::class )
-			&& \Automattic\WPCOM_Migration\Migration_Screen::is_active();
+	public function print_refresh() {
+		global $hook_suffix;
+
+		if ( false === $this->page_hook || $hook_suffix !== $this->page_hook || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$refresh = Screen_State::current( null !== $this->connection_section )['refresh'];
+		if ( $refresh > 0 ) {
+			echo '<meta http-equiv="refresh" content="' . esc_attr( $refresh . ';url=' . esc_url_raw( self::page_url() ) ) . '" />' . "\n";
+		}
 	}
 
 	/**
@@ -242,8 +247,7 @@ class Settings_Page {
 
 	/**
 	 * Renders what goes under the heading: the screen Screen_State chooses,
-	 * after the network note and before the account or the terms. Where the
-	 * browser draws the screen, only the screen goes in its container.
+	 * after the network note and before the account or the terms.
 	 */
 	private function render_body() {
 		$view = Screen_State::current( null !== $this->connection_section );
@@ -262,14 +266,7 @@ class Settings_Page {
 			);
 		}
 
-		$in_browser = self::draws_in_browser();
-		if ( $in_browser ) {
-			\Automattic\WPCOM_Migration\Migration_Screen::open_container();
-		}
 		$this->render_screen( $view );
-		if ( $in_browser ) {
-			\Automattic\WPCOM_Migration\Migration_Screen::close_container();
-		}
 
 		$section = $this->connection_section;
 		if ( null === $section ) {
@@ -287,9 +284,8 @@ class Settings_Page {
 	 * connected user starts it here (start) or is sent on to WordPress.com
 	 * (set_up, continue); anyone else is asked to connect, with the key as
 	 * the fallback (connect), or sent on with the key they added (key_added).
-	 * Where a start could follow, connecting reads "Connect and migrate".
-	 * Without the script, a start after connecting waits for the Migrate
-	 * button.
+	 * Where a start could follow, the connect screen says so; once connected,
+	 * the user starts it with the Migrate button.
 	 *
 	 * @param array $view The view.
 	 */
@@ -355,7 +351,7 @@ class Settings_Page {
 				$section->render_continue_button();
 				$section->render_connect_button( true );
 			} else {
-				$section->render_connect_button( false, $view['connect_start'] );
+				$section->render_connect_button();
 			}
 		}
 		echo '<a class="wpcom-migration-button wpcom-migration-button--secondary" href="' . esc_url( $view['key']['url'] ) . '">'
@@ -602,9 +598,7 @@ class Settings_Page {
 
 	/**
 	 * Renders the line that says to reload for news, on the screens whose
-	 * state can change on their own. In the browser script's container it
-	 * is hidden while the script loads, and shown again if the script
-	 * leaves the server's screen in place.
+	 * state can change on their own.
 	 */
 	private static function render_reload_hint() {
 		echo '<p class="wpcom-migration-guidance wpcom-migration-reload-hint">'

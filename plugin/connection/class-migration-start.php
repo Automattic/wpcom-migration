@@ -153,13 +153,6 @@ class Migration_Start {
 	const RETRY_UNAVAILABLE_CODE = 'retry_unavailable';
 
 	/**
-	 * Codes whose notice links to the migration key.
-	 *
-	 * @var string[]
-	 */
-	const KEY_LINK_CODES = array( 'preview_site_unavailable', 'preview_site_blocked', Migration_Status::SOURCE_MISMATCH_CODE, self::RETRY_UNAVAILABLE_CODE );
-
-	/**
 	 * WordPress.com's code, with a 503, for a status or start while its start
 	 * is switched off.
 	 *
@@ -392,9 +385,6 @@ class Migration_Start {
 	 * Whether the screen shows the old-address notice: WordPress.com refused
 	 * the status with SOURCE_MISMATCH_CODE and may_offer() holds.
 	 *
-	 * The screen and the status route both use this, so the script only
-	 * reloads to a screen that shows the notice.
-	 *
 	 * @return bool
 	 */
 	public static function shows_source_mismatch() {
@@ -466,7 +456,7 @@ class Migration_Start {
 
 	/**
 	 * Whether a user who connects could be offered a start: may_offer()
-	 * without the connection. For the connect screen's "Connect and migrate".
+	 * without the connection. For the connect screen's wording.
 	 *
 	 * @return bool
 	 */
@@ -675,8 +665,7 @@ class Migration_Start {
 
 	/**
 	 * Starts the migration, or tries a failed one again (see can_retry()),
-	 * for the form handler and Migration_Start_Route. Callers have already
-	 * checked the user and nonce.
+	 * for the form handler, which has already checked the user and nonce.
 	 *
 	 * @param string $kind 'retry' to try a failed migration again; anything
 	 *                     else starts one.
@@ -928,8 +917,10 @@ class Migration_Start {
 	}
 
 	/**
-	 * Renders the form that starts the migration. The button disables itself
-	 * once pressed, so a second press doesn't post again.
+	 * Renders the form that starts the migration. Once pressed, the button
+	 * disables itself, so a second press doesn't post again, and says what
+	 * is happening while WordPress.com answers. Without JavaScript the form
+	 * posts as usual.
 	 *
 	 * @param string $label     What the button reads; '' for the start screen's
 	 *                          "Migrate to WordPress.com".
@@ -937,12 +928,20 @@ class Migration_Start {
 	 * @param bool   $secondary Whether the button is a secondary one.
 	 */
 	public static function render_start_button( $label = '', $kind = 'start', $secondary = false ) {
+		if ( 'retry' === $kind ) {
+			$busy = __( 'Trying your migration again…', 'wpcom-migration' );
+		} elseif ( '' === $label ) {
+			// Only the first start creates the preview site.
+			$busy = __( 'Creating your preview site…', 'wpcom-migration' );
+		} else {
+			$busy = __( 'Starting your migration…', 'wpcom-migration' );
+		}
 		?>
-		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="this.querySelector( 'button' ).disabled = true;">
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="var button = this.querySelector( 'button' ); button.disabled = true; button.textContent = button.getAttribute( 'data-busy-label' );">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::START_ACTION ); ?>" />
 			<input type="hidden" name="<?php echo esc_attr( self::KIND_FIELD ); ?>" value="<?php echo esc_attr( 'retry' === $kind ? 'retry' : 'start' ); ?>" />
 			<?php wp_nonce_field( self::START_ACTION ); ?>
-			<button type="submit" class="wpcom-migration-button<?php echo $secondary ? ' wpcom-migration-button--secondary' : ''; ?>">
+			<button type="submit" class="wpcom-migration-button<?php echo $secondary ? ' wpcom-migration-button--secondary' : ''; ?>" data-busy-label="<?php echo esc_attr( $busy ); ?>">
 				<?php echo esc_html( '' !== $label ? $label : __( 'Migrate to WordPress.com', 'wpcom-migration' ) ); ?>
 			</button>
 		</form>
@@ -974,10 +973,7 @@ class Migration_Start {
 	 * @param string $result The result from attempt().
 	 * @param string $code   Error code for a failure, or ''.
 	 * @return array|null { type: success|info|warning|error, message:
-	 *                    escaped HTML, actions: [ { label, url } ] }, or
-	 *                    null for none.
-	 *                    actions repeat the message's key link for a script,
-	 *                    which shows the message as plain text.
+	 *                    escaped HTML }, or null for none.
 	 */
 	public static function notice( $result, $code ) {
 		$explained = in_array( $result, array( 'failed', 'refused' ), true ) ? self::explain_refusal( $code ) : '';
@@ -1031,18 +1027,9 @@ class Migration_Start {
 			return null;
 		}
 
-		$actions = array();
-		if ( '' !== $explained && in_array( $code, self::KEY_LINK_CODES, true ) ) {
-			$actions[] = array(
-				'label' => __( 'Add Migration Key', 'wpcom-migration' ),
-				'url'   => Key_Page::page_url(),
-			);
-		}
-
 		return array(
 			'type'    => $type,
 			'message' => $message,
-			'actions' => $actions,
 		);
 	}
 

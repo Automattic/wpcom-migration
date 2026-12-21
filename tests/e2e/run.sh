@@ -9,8 +9,8 @@
 #
 # The multisite scenario runs its blueprint without a server: multisite
 # does not support custom ports, and its steps need no HTTP. Nor do the
-# start, async-screen, connect-start, key-expiry, kill-switch,
-# connection-default and fake-wpcom scenarios', which run in-process.
+# start, start-screens, key-expiry, kill-switch, connection-default and
+# fake-wpcom scenarios', which run in-process.
 # connection-default runs the connected connection steps with the start on
 # by default and the status answering that WordPress.com's start is off.
 # fake-wpcom loads the manual-testing tool from tests/manual.
@@ -38,7 +38,7 @@ PORT="${E2E_PORT:-9400}"
 BASE_URL="http://127.0.0.1:$PORT"
 PLAYGROUND_CLI="${PLAYGROUND_CLI:-npx --yes @wp-playground/cli@3.1.54}"
 # shellcheck disable=SC2206 # A space-separated scenario list, split on purpose.
-SCENARIOS=(${E2E_SCENARIOS:-secret no-credential screen screen-hmac provisioning-hmac provisioning-key connection connection-default start async-screen connect-start menu multisite key-expiry kill-switch fake-wpcom})
+SCENARIOS=(${E2E_SCENARIOS:-secret no-credential screen screen-hmac provisioning-hmac provisioning-key connection connection-default start start-screens menu multisite key-expiry kill-switch fake-wpcom})
 
 for command_name in php npx; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
@@ -101,7 +101,7 @@ for scenario in "${SCENARIOS[@]}"; do
     echo "== $scenario"
     server_log="$(mktemp)"
 
-    if [ "$scenario" = "multisite" ] || [ "$scenario" = "start" ] || [ "$scenario" = "async-screen" ] || [ "$scenario" = "connect-start" ] || [ "$scenario" = "key-expiry" ] || [ "$scenario" = "kill-switch" ] || [ "$scenario" = "connection-default" ] || [ "$scenario" = "fake-wpcom" ]; then
+    if [ "$scenario" = "multisite" ] || [ "$scenario" = "start" ] || [ "$scenario" = "start-screens" ] || [ "$scenario" = "key-expiry" ] || [ "$scenario" = "kill-switch" ] || [ "$scenario" = "connection-default" ] || [ "$scenario" = "fake-wpcom" ]; then
         # shellcheck disable=SC2086 # PLAYGROUND_CLI is a command line, split on purpose.
         if ! $PLAYGROUND_CLI run-blueprint \
             --site-url=http://localhost \

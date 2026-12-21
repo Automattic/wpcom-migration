@@ -11,28 +11,32 @@ use Automattic\WPCOM_Migration\Connection;
 use Automattic\WPCOM_Migration\Continue_Url;
 use Automattic\WPCOM_Migration\Migration_Start;
 use Automattic\WPCOM_Migration\Migration_Status;
-use Automattic\WPCOM_Migration\Start_After_Connect;
 
 /**
- * The one place the screen is chosen. Settings_Page renders from it, and the
- * status route answers with it, so the browser draws the same screen the
- * server would.
+ * The one place the screen is chosen. Settings_Page renders from it.
  */
 class Screen_State {
 
 	/**
-	 * Screens the browser script draws. Mirrored in the client's status.ts.
-	 *
-	 * @var string[]
-	 */
-	const DRAWN_IN_BROWSER = array( 'start', 'started', 'progress', 'ready', 'attention', 'preview', 'expired', 'kept', 'completed', 'assisted', 'source_mismatch' );
-
-	/**
-	 * Screens that ask again while they show.
+	 * Screens whose state can change on its own while they show.
 	 *
 	 * @var string[]
 	 */
 	const POLLING = array( 'started', 'progress', 'ready', 'attention', 'assisted' );
+
+	/**
+	 * Fewest seconds before a polling screen reloads itself.
+	 *
+	 * @var int
+	 */
+	const MIN_REFRESH = 15;
+
+	/**
+	 * Most seconds before a polling screen reloads itself.
+	 *
+	 * @var int
+	 */
+	const MAX_REFRESH = 5 * MINUTE_IN_SECONDS;
 
 	/**
 	 * The current screen and its data.
@@ -51,48 +55,42 @@ class Screen_State {
 	 */
 	public static function current( $with_connection = true ) {
 		$view = array(
-			'state'               => null,
-			'started'             => false,
-			'assisted'            => null,
-			'source_mismatch'     => false,
-			'steps'               => array(),
-			'step'                => 1,
-			'percent'             => null,
-			'poll_after'          => Migration_Status::RETRY_AFTER,
-			'screen'              => 'refused',
-			// Whether WordPress.com's status was had; a poll without it keeps
-			// the screen it has.
-			'known'               => true,
-			'poll'                => false,
-			'can_start'           => false,
-			'can_retry'           => false,
-			'start_form'          => null,
-			// The connect screen's button reads "Connect and migrate".
-			'connect_start'       => false,
-			// Start at once: the user pressed "Connect and migrate" and has
-			// just come back connected. Only on the start screen, and only
-			// in the page load that consumed the request.
-			'start_after_connect' => false,
-			'key'                 => array(
+			'state'             => null,
+			'started'           => false,
+			'assisted'          => null,
+			'source_mismatch'   => false,
+			'steps'             => array(),
+			'step'              => 1,
+			'percent'           => null,
+			'poll_after'        => Migration_Status::RETRY_AFTER,
+			'screen'            => 'refused',
+			'poll'              => false,
+			// Seconds until the page reloads itself, or 0 for never.
+			'refresh'           => 0,
+			'can_start'         => false,
+			'can_retry'         => false,
+			// The connect screen says a start follows connecting.
+			'connect_start'     => false,
+			'key'               => array(
 				'url'    => Key_Page::page_url(),
 				// '', add, manage or instead.
 				'button' => '',
 				'link'   => false,
 				'stored' => '' !== Key_Page::stored_key(),
 			),
-			'links'               => array(
+			'links'             => array(
 				'continue' => '',
 				'follow'   => '',
 				'preview'  => '',
 				'connect'  => '',
 				'site'     => '',
 			),
-			'error'               => '',
-			'findings'            => array(),
-			'connection_failed'   => false,
-			'expires'             => '',
-			'domain'              => '',
-			'into_preview'        => false,
+			'error'             => '',
+			'findings'          => array(),
+			'connection_failed' => false,
+			'expires'           => '',
+			'domain'            => '',
+			'into_preview'      => false,
 		);
 
 		if ( ! Access::can_migrate() ) {
@@ -117,13 +115,20 @@ class Screen_State {
 			$view['step']            = $progress['step'];
 			$view['percent']         = $progress['percent'];
 			$view['poll_after']      = Migration_Status::poll_after( $current );
-			$view['known']           = ! $user_connected || ! Migration_Start::is_available() || null !== $current || $view['source_mismatch'];
 		}
 
 		$view['screen'] = self::choose( $view, $current, $user_connected, $with_connection );
 		$view['poll']   = in_array( $view['screen'], self::POLLING, true );
 
-		return self::describe( $view, $current, $user_connected, $with_connection );
+		$view = self::describe( $view, $current, $user_connected, $with_connection );
+
+		// A screen with a start or retry waits for the user: a reload could
+		// cut off the form's post.
+		if ( $view['poll'] && ! $view['can_start'] && ! $view['can_retry'] ) {
+			$view['refresh'] = max( self::MIN_REFRESH, min( self::MAX_REFRESH, (int) $view['poll_after'] ) );
+		}
+
+		return $view;
 	}
 
 	/**
@@ -260,7 +265,6 @@ class Screen_State {
 				// The key is linked quietly beside the start.
 				$view['can_start'] = Migration_Start::can_start();
 				if ( $view['can_start'] ) {
-					$view['start_form']  = self::start_form( 'start' );
 					$view['key']['link'] = true;
 					$offer_key           = false;
 				}
@@ -273,9 +277,6 @@ class Screen_State {
 				// quietly. A paused one waits for the user on WordPress.com.
 				$view['key']['link'] = 'failed' === $current['state'] && ! $offer_key && ! $has_key;
 				$view['can_retry']   = Migration_Start::can_retry();
-				if ( $view['can_retry'] ) {
-					$view['start_form'] = self::start_form( 'retry' );
-				}
 			} elseif ( 'preview' === $screen ) {
 				$view['links']['preview'] = $current['preview']['share_url'];
 				$view['expires']          = null === $current['preview']['expires_at'] ? '' : wp_date( get_option( 'date_format' ), $current['preview']['expires_at'] );
@@ -304,9 +305,7 @@ class Screen_State {
 		}
 
 		if ( 'start' === $screen ) {
-			$view['can_start']           = true;
-			$view['start_form']          = self::start_form( 'start' );
-			$view['start_after_connect'] = Start_After_Connect::is_due();
+			$view['can_start'] = true;
 		}
 
 		if ( 'connect' === $screen && $with_connection ) {
@@ -364,21 +363,5 @@ class Screen_State {
 		}
 
 		return array_values( array_unique( $texts ) );
-	}
-
-	/**
-	 * What the Migrate form posts, for a browser that can't use the start
-	 * route: { url, action, nonce, kind }.
-	 *
-	 * @param string $kind start or retry.
-	 * @return array
-	 */
-	private static function start_form( $kind ) {
-		return array(
-			'url'    => admin_url( 'admin-post.php' ),
-			'action' => Migration_Start::START_ACTION,
-			'nonce'  => wp_create_nonce( Migration_Start::START_ACTION ),
-			'kind'   => $kind,
-		);
 	}
 }

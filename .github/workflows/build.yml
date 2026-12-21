@@ -36,23 +36,12 @@ jobs:
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.2'
-          tools: composer, wp-cli
+          tools: composer
           coverage: none
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          # No cache: the release ZIP is built only from freshly fetched
-          # packages.
-          node-version: '24'
       - name: Install tooling
         run: composer install --no-interaction --no-progress
       - name: Build
         run: bin/build.sh
-      # WordPress.org builds the translation template this way, so the
-      # screen's strings must be found in the built script.
-      - name: Check the screen's strings can be translated
-        run: |
-          wp i18n make-pot build/wpcom-migration "$RUNNER_TEMP/wpcom-migration.pot" --domain=wpcom-migration --exclude=vendor --skip-audit
-          grep -q '^#: build/scripts/migration-screen/index.js:' "$RUNNER_TEMP/wpcom-migration.pot"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wpcom-migration
@@ -101,26 +90,6 @@ jobs:
       - run: composer install --no-interaction --no-progress
       - run: composer lint
       - run: composer lint:php:compat
-
-  client:
-    name: Client tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: client/package-lock.json
-      - name: Install the client's packages
-        run: npm ci --prefix client --ignore-scripts --no-audit --no-fund
-      - name: Type-check
-        run: npm run --prefix client typecheck
-      - name: Test
-        run: npm test --prefix client
 
   e2e:
     name: Playground e2e

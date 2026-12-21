@@ -62,7 +62,7 @@ Switching scenario clears the tool's own state and what the plugin stored: the s
 | `start_timeout` | Start: Migrate | `/start` fails as a timeout |
 | `start_unauthorized` | Start: Migrate | `/start` answers 401 `invalid_token`: a failure worth trying again |
 | `source_mismatch` | Old address | 403 on `/status`, 409 on `/start` |
-| `routes_disabled` | Set up on WordPress.com first, as with the start off | 503 `migration_plugin_routes_disabled` on `/status` and `/start`. The plugin then shows the start-off screens for 5 minutes, without Migrate or the browser script, and asks nothing until then. Switching scenario clears that |
+| `routes_disabled` | Set up on WordPress.com first, as with the start off | 503 `migration_plugin_routes_disabled` on `/status` and `/start`. The plugin then shows the start-off screens for 5 minutes, without Migrate, and asks nothing until then. Switching scenario clears that |
 | `routes_missing` | Set up on WordPress.com first, as with the start off | 404 `rest_no_route` on `/status` and `/start`, as before WordPress.com has the routes. The same as `routes_disabled` |
 | `status_error` | Set up on WordPress.com first | 500 on `/status` |
 
