@@ -72,6 +72,7 @@ function wpcom_migration_e2e_fake_wpcom_step( $step ) {
 				'assisted_completed'                 => 'preview',
 				'preview_expired'                    => 'expired',
 				'kept'                               => 'kept',
+				'start_completed'                    => 'start',
 				'preview_site_limit_reached'         => 'start',
 				'preview_site_unavailable'           => 'start',
 				'preview_site_blocked'               => 'start',
@@ -79,6 +80,7 @@ function wpcom_migration_e2e_fake_wpcom_step( $step ) {
 				'preview_site_busy'                  => 'start',
 				'migration_plugin_start_in_progress' => 'start',
 				'start_timeout'                      => 'start',
+				'start_unauthorized'                 => 'start',
 				'source_mismatch'                    => 'source_mismatch',
 				'routes_disabled'                    => 'set_up',
 				'routes_missing'                     => 'set_up',
@@ -172,6 +174,18 @@ function wpcom_migration_e2e_fake_wpcom_step( $step ) {
 			wpcom_migration_e2e_expect_equals( false, get_option( WPCOM_MIGRATION_FAKE_STARTED_OPTION ), $step );
 			wpcom_migration_e2e_expect_equals( false, get_transient( Migration_Status::transient() ), $step );
 			wpcom_migration_e2e_fake_expect_screen( 'start', $step );
+			break;
+
+		case 'completed':
+			// Migrate answered with a completed migration shows it, never a start.
+			wpcom_migration_e2e_fake_switch( 'start_completed' );
+			wpcom_migration_e2e_expect_equals( Migration_Start::COMPLETED_RESULT, Migration_Start::attempt( 'start' )['result'], $step );
+			wpcom_migration_e2e_fake_expect_screen( 'preview', $step );
+			wpcom_migration_e2e_expect_equals( false, Migration_Start::is_started(), $step );
+
+			// A 401 is worth trying again.
+			wpcom_migration_e2e_fake_switch( 'start_unauthorized' );
+			wpcom_migration_e2e_expect_equals( 'failed', Migration_Start::attempt( 'start' )['result'], $step );
 			break;
 
 		default:

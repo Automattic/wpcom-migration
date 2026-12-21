@@ -217,6 +217,14 @@ class Migration_Start {
 	const UNAVAILABLE_RESULT = 'unavailable';
 
 	/**
+	 * Our result for a start WordPress.com answered with a migration that
+	 * already completed. It created nothing.
+	 *
+	 * @var string
+	 */
+	const COMPLETED_RESULT = 'completed';
+
+	/**
 	 * Whether a start failed in this request, after which it asks
 	 * WordPress.com nothing more.
 	 *
@@ -674,7 +682,8 @@ class Migration_Start {
 	 *                     else starts one.
 	 * @return array { result, code }: result is started, not_connected,
 	 *               not_offered, unavailable (WordPress.com's start is
-	 *               switched off), failed (retry may help) or refused; code is
+	 *               switched off), completed (the migration already
+	 *               completed), failed (retry may help) or refused; code is
 	 *               WordPress.com's error code for a failure, or
 	 *               RETRY_UNAVAILABLE_CODE when it won't try a failed one
 	 *               again, else ''.
@@ -753,6 +762,15 @@ class Migration_Start {
 			);
 		}
 
+		// Answered with a migration that already completed: WordPress.com
+		// created nothing, and the status now reports it.
+		if ( 'completed' === $started['state'] ) {
+			return array(
+				'result' => self::COMPLETED_RESULT,
+				'code'   => '',
+			);
+		}
+
 		update_option(
 			self::STARTED_OPTION,
 			array(
@@ -810,6 +828,7 @@ class Migration_Start {
 			return new WP_Error( self::timed_out( $response ) ? 'wpcom_timeout' : 'wpcom_unreachable', $response->get_error_message(), array( 'transport_code' => $response->get_error_code() ) );
 		}
 
+		self::note_time( $response );
 		$code   = (int) wp_remote_retrieve_response_code( $response );
 		$answer = json_decode( wp_remote_retrieve_body( $response ), true );
 
@@ -869,6 +888,18 @@ class Migration_Start {
 	}
 
 	/**
+	 * Keeps the clock offset requests are signed with in step with
+	 * WordPress.com's Date header, as the connection package does for its own
+	 * requests but not for ones that insist on certificate checks. A site
+	 * whose clock is off then signs the next request right, after a 401.
+	 *
+	 * @param array $response A response from WordPress.com.
+	 */
+	public static function note_time( $response ) {
+		Client::set_time_diff( $response );
+	}
+
+	/**
 	 * Filters jetpack_client_verify_ssl_certs for the start's request. Its
 	 * own callback, so removing it leaves any the site added in place.
 	 *
@@ -880,8 +911,10 @@ class Migration_Start {
 
 	/**
 	 * Whether trying again may help: WordPress.com was unreachable, failed,
-	 * gave an unexpected answer, asked to be asked later, or refused with one
-	 * of RETRYABLE_CODES. Only the user retries; nothing here does.
+	 * gave an unexpected answer, didn't accept the request's signature (a
+	 * 401, as when this site's clock is off; see note_time()), asked to be
+	 * asked later, or refused with one of RETRYABLE_CODES. Only the user
+	 * retries; nothing here does.
 	 *
 	 * @param WP_Error $error Why the start failed.
 	 * @return bool
@@ -890,7 +923,7 @@ class Migration_Start {
 		$data   = $error->get_error_data();
 		$status = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
 
-		return 0 === $status || $status >= 500 || 429 === $status
+		return 0 === $status || $status >= 500 || 401 === $status || 429 === $status
 			|| in_array( $error->get_error_code(), self::RETRYABLE_CODES, true );
 	}
 
@@ -963,6 +996,9 @@ class Migration_Start {
 					'<code>' . esc_html( $code ) . '</code>'
 				);
 			$type = 'warning';
+		} elseif ( self::COMPLETED_RESULT === $result ) {
+			$message = esc_html__( 'Your migration had already finished, so nothing new was started.', 'wpcom-migration' );
+			$type    = 'info';
 		} elseif ( 'started' === $result ) {
 			$message = esc_html__( 'Your migration has started. We\'ll email you when your site is ready to preview.', 'wpcom-migration' );
 			$type    = 'success';
@@ -1120,7 +1156,7 @@ class Migration_Start {
 	 * Redirects back to the screen with a result code and exits.
 	 *
 	 * @param string $result One of started, not_connected, not_offered,
-	 *                       unavailable, failed or refused.
+	 *                       unavailable, completed, failed or refused.
 	 * @param string $code   Error code to show alongside a failure, if any.
 	 */
 	private static function redirect_with_notice( $result, $code = '' ) {

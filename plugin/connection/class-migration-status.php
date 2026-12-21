@@ -31,6 +31,9 @@ use WP_REST_Server;
  * Migration_Start records it for the site, and nothing is asked again until
  * that record runs out.
  *
+ * A 401, as for a request signed with this site's clock off, counts as no
+ * answer, never as the switch.
+ *
  * A SOURCE_MISMATCH_CODE refusal means WordPress.com has an old address for
  * this site, as after a domain change. Where a start could be offered, the
  * screen says so and the script stops asking; elsewhere it counts as
@@ -506,6 +509,7 @@ class Migration_Status {
 			return null;
 		}
 
+		Migration_Start::note_time( $response );
 		$code = wp_remote_retrieve_response_code( $response );
 		if ( 200 !== $code ) {
 			$error      = json_decode( wp_remote_retrieve_body( $response ), true );

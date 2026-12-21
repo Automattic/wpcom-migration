@@ -159,6 +159,14 @@
 		},
 		{
 			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'route-unauthorized' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'route-completed' );"
+		},
+		{
+			"step": "runPHP",
 			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/async-screen-steps.php'; wpcom_migration_e2e_async_screen_step( 'route-started' );"
 		},
 		{

@@ -64,15 +64,17 @@ function wpcom_migration_fake_scenarios() {
 		'assisted_completed'   => array( 'Assisted', 'Completed by the migration team' ),
 		'preview_expired'      => array( 'Done', 'Completed, preview expired' ),
 		'kept'                 => array( 'Done', 'Completed and kept: connect the domain' ),
+		'start_completed'      => array( 'Done', 'Migrate answers 200 with the migration already completed' ),
 	);
 	foreach ( $refusals as $code => $label ) {
 		$scenarios[ $code ] = array( 'Migrate refused', $label );
 	}
-	$scenarios['start_timeout']   = array( 'Migrate refused', 'Migrate times out' );
-	$scenarios['source_mismatch'] = array( 'Errors', '403 migration_plugin_source_mismatch on the status' );
-	$scenarios['routes_disabled'] = array( 'Errors', '503 migration_plugin_routes_disabled on the status and Migrate' );
-	$scenarios['routes_missing']  = array( 'Errors', '404 rest_no_route on the status and Migrate' );
-	$scenarios['status_error']    = array( 'Errors', 'The status answers 500' );
+	$scenarios['start_timeout']      = array( 'Migrate refused', 'Migrate times out' );
+	$scenarios['start_unauthorized'] = array( 'Migrate refused', '401 invalid_token on Migrate' );
+	$scenarios['source_mismatch']    = array( 'Errors', '403 migration_plugin_source_mismatch on the status' );
+	$scenarios['routes_disabled']    = array( 'Errors', '503 migration_plugin_routes_disabled on the status and Migrate' );
+	$scenarios['routes_missing']     = array( 'Errors', '404 rest_no_route on the status and Migrate' );
+	$scenarios['status_error']       = array( 'Errors', 'The status answers 500' );
 
 	$out = array();
 	foreach ( $scenarios as $name => $scenario ) {
@@ -201,6 +203,16 @@ function wpcom_migration_fake_start( $scenario ) {
 
 	if ( 'start_timeout' === $scenario ) {
 		return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 20001 milliseconds with 0 bytes received' );
+	}
+
+	if ( 'start_unauthorized' === $scenario ) {
+		return wpcom_migration_fake_error( 401, 'invalid_token' );
+	}
+
+	if ( 'start_completed' === $scenario ) {
+		// Nothing is created; the status reports the completed one from now.
+		update_option( WPCOM_MIGRATION_FAKE_STARTED_OPTION, time(), false );
+		return wpcom_migration_fake_json( 200, wpcom_migration_fake_status_body( $scenario ) );
 	}
 
 	if ( 'failed_retry_spent' === $scenario ) {
@@ -363,6 +375,13 @@ function wpcom_migration_fake_status_body( $scenario ) {
 
 		case 'assisted_completed':
 			return wpcom_migration_fake_body( 'completed', array( 'assisted' => true ), $hour_ago );
+
+		case 'start_completed':
+			// None until Migrate, which finds it completed.
+			if ( $started > 0 ) {
+				return wpcom_migration_fake_body( 'completed', array(), $hour_ago );
+			}
+			break;
 
 		case 'preview_expired':
 			return wpcom_migration_fake_body(

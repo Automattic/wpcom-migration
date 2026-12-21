@@ -394,6 +394,80 @@ function wpcom_migration_e2e_start_step( $step ) {
 			wpcom_migration_e2e_expect_not_contains( $html, 'may still be starting', $step );
 			break;
 
+		case 'clock-off':
+			// Signed with a stale clock offset, the start is turned down with a
+			// 401 worth trying again, and its Date header puts the offset right.
+			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
+			Jetpack_Options::update_option( 'time_diff', -HOUR_IN_SECONDS );
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_unauthorized( 'start', 'invalid_signature', 'Bad signature.', 0 );
+			wpcom_migration_e2e_expect_equals(
+				array(
+					'result' => 'failed',
+					'code'   => 'invalid_signature',
+				),
+				Migration_Start::attempt( 'start' ),
+				$step
+			);
+			wpcom_migration_e2e_expect_time_diff( $step );
+			wpcom_migration_e2e_expect_equals( true, Migration_Start::is_offered_by_wpcom(), $step );
+			wpcom_migration_e2e_expect_not_started( $step );
+
+			wpcom_migration_e2e_answer_default( 'start' );
+			wpcom_migration_e2e_answer( 201, array( 'state' => 'creating_site' ) );
+			wpcom_migration_e2e_expect_equals( 'started', Migration_Start::attempt( 'start' )['result'], $step );
+			Migration_Start::forget();
+			wpcom_migration_e2e_answer_default( 'start' );
+
+			// The status puts it right too, whatever it answers.
+			Jetpack_Options::update_option( 'time_diff', -HOUR_IN_SECONDS );
+			wpcom_migration_e2e_unauthorized( 'status', 'invalid_signature', 'Bad signature.', 0 );
+			wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+			wpcom_migration_e2e_expect_time_diff( $step );
+			wpcom_migration_e2e_answer_default( 'status' );
+			Jetpack_Options::delete_option( 'time_diff' );
+			break;
+
+		case 'start-completed':
+			// WordPress.com answers with a migration that already completed,
+			// and creates nothing.
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_destination( null );
+			wpcom_migration_e2e_answer(
+				200,
+				array(
+					'state' => 'completed',
+					'site'  => array( 'blog_id' => WPCOM_MIGRATION_E2E_BLOG_ID_STARTED ),
+				)
+			);
+			wpcom_migration_e2e_post_start(); // Redirects and exits.
+			throw new RuntimeException( "Step '$step': the handler should redirect." );
+
+		case 'assert-completed':
+			// The completed screen, saying why, never that it started.
+			wpcom_migration_e2e_expect_redirect( Migration_Start::COMPLETED_RESULT, '', $step );
+			wpcom_migration_e2e_expect_not_started( $step );
+			wpcom_migration_e2e_status(
+				array(
+					'state' => 'completed',
+					'site'  => array(
+						'blog_id'    => WPCOM_MIGRATION_E2E_BLOG_ID_STARTED,
+						'manage_url' => WPCOM_MIGRATION_E2E_MANAGE_URL,
+					),
+				)
+			);
+			$_GET[ Migration_Start::NOTICE_QUERY_ARG ] = Migration_Start::COMPLETED_RESULT;
+			$html                                      = wpcom_migration_e2e_render_start_screen();
+			unset( $_GET[ Migration_Start::NOTICE_QUERY_ARG ] );
+			wpcom_migration_e2e_expect_contains( $html, '<div class="notice notice-info inline is-dismissible"><p>Your migration had already finished, so nothing new was started.</p></div>', $step );
+			wpcom_migration_e2e_expect_contains( $html, 'Your migration is complete.', $step );
+			wpcom_migration_e2e_expect_not_contains( $html, 'Your migration has started.', $step );
+			wpcom_migration_e2e_status( null );
+			wpcom_migration_e2e_answer_default( 'start' );
+			break;
+
 		case 'request-verifies-certificates':
 			// Where registration once failed certificate checks, the
 			// connection package skips them; this request must not. The
@@ -2446,6 +2520,67 @@ function wpcom_migration_e2e_authenticate_with_app_password() {
 function wpcom_migration_e2e_answer( $status, array $body ) {
 	update_option( 'wpcom_migration_e2e_start_status', $status );
 	update_option( 'wpcom_migration_e2e_start_response', wp_json_encode( $body ) );
+}
+
+/**
+ * Sets an endpoint to answer 401, as WordPress.com does for a signature it
+ * doesn't accept, and forgets the stored answers.
+ *
+ * @param string   $endpoint start, status or destination.
+ * @param string   $code     The error code.
+ * @param string   $message  The error message.
+ * @param int|null $offset   Seconds the Date header is ahead of this site's
+ *                           clock, or null for no Date header.
+ */
+function wpcom_migration_e2e_unauthorized( $endpoint, $code, $message, $offset ) {
+	$prefix = 'wpcom_migration_e2e_' . $endpoint;
+	update_option( $prefix . '_status', 401 );
+	update_option(
+		$prefix . '_response',
+		wp_json_encode(
+			array(
+				'code'    => $code,
+				'message' => $message,
+				'data'    => array( 'status' => 401 ),
+			)
+		)
+	);
+	if ( null === $offset ) {
+		delete_option( $prefix . '_headers' );
+	} else {
+		update_option( $prefix . '_headers', array( 'date' => gmdate( 'D, d M Y H:i:s', time() + $offset ) . ' GMT' ) );
+	}
+	update_option( $prefix . '_requests', 0 );
+	Continue_Url::forget();
+	Migration_Status::forget();
+}
+
+/**
+ * Fails unless the clock offset requests are signed with matches the Date
+ * header WordPress.com last sent, which is this site's own time.
+ *
+ * @param string $step Step name, for the message.
+ * @throws RuntimeException When it doesn't.
+ */
+function wpcom_migration_e2e_expect_time_diff( $step ) {
+	$diff = (int) Jetpack_Options::get_option( 'time_diff' );
+	if ( abs( $diff ) > 5 ) {
+		throw new RuntimeException( "Step '$step': the clock offset should follow WordPress.com's Date header, got $diff." );
+	}
+}
+
+/**
+ * Puts an endpoint back to the mock's default answer, and forgets the
+ * stored answers.
+ *
+ * @param string $endpoint start, status or destination.
+ */
+function wpcom_migration_e2e_answer_default( $endpoint ) {
+	foreach ( array( '_status', '_response', '_headers' ) as $suffix ) {
+		delete_option( 'wpcom_migration_e2e_' . $endpoint . $suffix );
+	}
+	Continue_Url::forget();
+	Migration_Status::forget();
 }
 
 /**

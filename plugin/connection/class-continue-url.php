@@ -236,7 +236,11 @@ class Continue_Url {
 		// the host check on the URL keeps the link on WordPress.com anyway.
 		$response = Client::wpcom_json_api_request_as_user( $path, '2', $args, null, 'wpcom' );
 
-		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+		if ( is_wp_error( $response ) ) {
+			return null;
+		}
+
+		if ( 200 !== wp_remote_retrieve_response_code( $response ) ) {
 			return null;
 		}
 
