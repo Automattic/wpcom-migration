@@ -216,16 +216,6 @@ body {
 	overflow-wrap: anywhere;
 }
 
-/* The browser script keeps its screen current, so the line to reload is
-   hidden while it loads, and shown again if it leaves the server's screen. */
-.js #wpcom-migration-screen .wpcom-migration-reload-hint {
-	display: none;
-}
-
-#wpcom-migration-screen[data-fallback] .wpcom-migration-reload-hint {
-	display: block;
-}
-
 /* What stopped the migration, as WordPress.com names it. */
 .wpcom-migration-findings {
 	margin: 16px 0;

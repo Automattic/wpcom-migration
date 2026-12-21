@@ -8,13 +8,10 @@
 namespace Automattic\WPCOM_Migration;
 
 use Automattic\Jetpack\Connection\Client;
-use Automattic\WPCOM_Migration\Reprint\Screen_State;
-use WP_REST_Response;
-use WP_REST_Server;
 
 /**
  * Asks WordPress.com for the state of this site's migration, however it was
- * started, and serves it to the screen and to the screen's script.
+ * started, and serves it to the screen.
  *
  * Fetches GET /migration-plugin/status signed with the current user's token,
  * since the answer is theirs: it looks at their sites. Checks certificates
@@ -23,8 +20,7 @@ use WP_REST_Server;
  * again. A failed fetch counts as unknown, never as no migration, and is kept
  * for the site for FAILED_TTL, so a WordPress.com that can't answer doesn't
  * slow every load. The request waits SHORT_TIMEOUT unless WordPress.com has
- * answered a status recently. The screen's script, given no state, waits
- * RETRY_AFTER before asking again.
+ * answered a status recently.
  *
  * A 503 with Migration_Start::ROUTES_DISABLED_CODE, or a 404 for a route
  * WordPress.com doesn't have, means its start is switched off.
@@ -36,8 +32,7 @@ use WP_REST_Server;
  *
  * A SOURCE_MISMATCH_CODE refusal means WordPress.com has an old address for
  * this site, as after a domain change. Where a start could be offered, the
- * screen says so and the script stops asking; elsewhere it counts as
- * unknown. It isn't stored, so the next visit asks again.
+ * screen says so; elsewhere it counts as unknown. It isn't stored, so the next visit asks again.
  *
  * Everything in the answer is display data. Only the fields the screen shows
  * are kept, text is kept as plain text and escaped where it's printed, and
@@ -54,8 +49,7 @@ class Migration_Status {
 	const STATES = array( 'none', 'ready', 'creating_site', 'running', 'paused', 'failed', 'completed', 'cancelled' );
 
 	/**
-	 * States in which the migration moves on its own, so the screen's script
-	 * asks again until it changes.
+	 * States in which the migration moves on its own.
 	 *
 	 * @var string[]
 	 */
@@ -101,9 +95,9 @@ class Migration_Status {
 	const TRANSIENT_PREFIX = 'wpcom_migration_status_';
 
 	/**
-	 * Seconds the screen's script waits before asking again after a failed
-	 * fetch: longer than SETTLED_TTL, so an open screen doesn't ask a
-	 * WordPress.com that can't answer often.
+	 * Seconds the screen waits before asking again after a failed fetch:
+	 * longer than SETTLED_TTL, so an open screen doesn't ask a WordPress.com
+	 * that can't answer often.
 	 *
 	 * @var int
 	 */
@@ -119,7 +113,7 @@ class Migration_Status {
 	const SETTLED_TTL = MINUTE_IN_SECONDS;
 
 	/**
-	 * Fewest seconds an answer is kept, and the script waits between asks.
+	 * Fewest seconds an answer is kept.
 	 *
 	 * @var int
 	 */
@@ -197,48 +191,6 @@ class Migration_Status {
 	 * @var array<string,bool>
 	 */
 	private static $mismatches = array();
-
-	/**
-	 * Registers the script's route.
-	 */
-	public static function init() {
-		add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
-	}
-
-	/**
-	 * Registers GET wpcom-migration/v1/migration/status, the script's way to
-	 * learn that the state changed, while the start is switched on.
-	 */
-	public static function register_routes() {
-		if ( ! Migration_Start::is_enabled() ) {
-			return;
-		}
-
-		register_rest_route(
-			'wpcom-migration/v1',
-			'/migration/status',
-			array(
-				array(
-					'methods'             => WP_REST_Server::READABLE,
-					'callback'            => array( __CLASS__, 'rest_status' ),
-					// Only the screen's script asks: the cookie and nonce alone.
-					'permission_callback' => array( Migration_Start_Route::class, 'permission_check' ),
-				),
-			)
-		);
-	}
-
-	/**
-	 * Answers the script with Screen_State::current(): the screen and what
-	 * it shows, with the state (null when unknown), whether a start is under
-	 * way, whether the team has it, whether the old-address notice shows, the
-	 * progress (see shown()) and when to ask again.
-	 *
-	 * @return WP_REST_Response
-	 */
-	public static function rest_status() {
-		return new WP_REST_Response( Screen_State::current() );
-	}
 
 	/**
 	 * The current user's status of this site's migration: { state, assisted,
@@ -321,9 +273,6 @@ class Migration_Status {
 	 * percent or link of its own. A status for another migration,
 	 * such as an older one called off, is never shown as this one's.
 	 *
-	 * The screen and the route both go by it, so they agree on what the
-	 * script shows.
-	 *
 	 * @return array|null
 	 */
 	public static function shown() {
@@ -379,7 +328,7 @@ class Migration_Status {
 	}
 
 	/**
-	 * Seconds the script waits before asking again.
+	 * Seconds to wait before asking again.
 	 *
 	 * @param array|null $status A status, or null when unknown.
 	 * @return int
@@ -636,7 +585,7 @@ class Migration_Status {
 	 * A field's text, as plain text on one line, or '' when it isn't a string
 	 * or isn't valid UTF-8. Tags are stripped, but characters such as < and &
 	 * are kept as they are, not as entities: the screen escapes the text
-	 * where it prints it, and the script puts it in as text.
+	 * where it prints it.
 	 *
 	 * @param mixed    $fields An array of fields, or anything else.
 	 * @param string   $key    The field.

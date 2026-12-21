@@ -37,14 +37,6 @@ class Connect_Page {
 	const CONNECT_ACTION = 'wpcom_migration_connect';
 
 	/**
-	 * The admin-post action that starts the connection and asks for the
-	 * migration to start once connected. See Start_After_Connect.
-	 *
-	 * @var string
-	 */
-	const CONNECT_START_ACTION = 'wpcom_migration_connect_start';
-
-	/**
 	 * The admin-post action that removes the connection.
 	 *
 	 * @var string
@@ -89,7 +81,6 @@ class Connect_Page {
 		$this->plugin_file = $plugin_file;
 
 		add_action( 'admin_post_' . self::CONNECT_ACTION, array( $this, 'handle_connect' ) );
-		add_action( 'admin_post_' . self::CONNECT_START_ACTION, array( $this, 'handle_connect_start' ) );
 		add_action( 'admin_post_' . self::DISCONNECT_ACTION, array( $this, 'handle_disconnect' ) );
 		add_action( 'admin_page_access_denied', array( $this, 'handle_calypso_retry' ) );
 		add_action( 'admin_init', array( $this, 'handle_return' ) );
@@ -121,35 +112,6 @@ class Connect_Page {
 	public function handle_connect() {
 		$this->authorize( self::CONNECT_ACTION );
 
-		// A plain connect asks for no start, whatever was pressed before.
-		Start_After_Connect::forget();
-
-		$this->send_to_wordpress_com();
-	}
-
-	/**
-	 * Starts the connection, remembering to start the migration on return
-	 * when the host allows starts. Only this nonced post records that.
-	 */
-	public function handle_connect_start() {
-		$this->authorize( self::CONNECT_START_ACTION );
-
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
-			wp_die( esc_html__( 'Start the migration from the migration screen.', 'wpcom-migration' ), '', array( 'response' => 405 ) );
-		}
-
-		if ( Migration_Start::may_offer_before_connecting() ) {
-			Start_After_Connect::remember();
-		} else {
-			Start_After_Connect::forget();
-		}
-
-		// Connected since the page loaded: go straight to the return.
-		if ( Connection::is_user_connected() ) {
-			wp_safe_redirect( self::return_url() );
-			exit;
-		}
-
 		$this->send_to_wordpress_com();
 	}
 
@@ -161,7 +123,6 @@ class Connect_Page {
 		$authorization_url = Connection::authorization_url( self::return_url() );
 
 		if ( is_wp_error( $authorization_url ) ) {
-			Start_After_Connect::forget();
 			$this->redirect_with_notice( 'register_failed', $authorization_url->get_error_code() );
 		}
 
@@ -192,8 +153,6 @@ class Connect_Page {
 		// An unregistered site has no authorization to retry, and sending it
 		// on would register it on an unnonced GET.
 		if ( ! Connection::is_site_connected() || Connection::is_user_connected() ) {
-			// Not the return URL: no start follows.
-			Start_After_Connect::forget();
 			wp_safe_redirect( self::page_url() );
 			exit;
 		}
@@ -204,9 +163,8 @@ class Connect_Page {
 	/**
 	 * Sends a user who has just connected on to their destination site on
 	 * WordPress.com, when WordPress.com matched one. Otherwise the screen
-	 * renders as usual, and starts the migration if they pressed "Connect and
-	 * migrate" and it offers a start. Connecting forgets the stored
-	 * destination, so this asks WordPress.com afresh.
+	 * renders as usual. Connecting forgets the stored destination, so this
+	 * asks WordPress.com afresh.
 	 */
 	public function handle_return() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- WordPress.com builds this URL; the handler only reads and redirects.
@@ -218,9 +176,6 @@ class Connect_Page {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
-
-		// One return, one chance, whether or not a start follows.
-		Start_After_Connect::consume();
 
 		if ( ! Connection::is_user_connected() ) {
 			return;
@@ -302,17 +257,14 @@ class Connect_Page {
 	 * renders the terms it agrees to.
 	 *
 	 * @param bool $secondary Whether another button is the primary one.
-	 * @param bool $start     Whether it reads "Connect and migrate" and asks
-	 *                        for the start once connected.
 	 */
-	public function render_connect_button( $secondary = false, $start = false ) {
-		$action = $start ? self::CONNECT_START_ACTION : self::CONNECT_ACTION;
+	public function render_connect_button( $secondary = false ) {
 		?>
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-			<input type="hidden" name="action" value="<?php echo esc_attr( $action ); ?>" />
-			<?php wp_nonce_field( $action ); ?>
+			<input type="hidden" name="action" value="<?php echo esc_attr( self::CONNECT_ACTION ); ?>" />
+			<?php wp_nonce_field( self::CONNECT_ACTION ); ?>
 			<button type="submit" class="wpcom-migration-button<?php echo $secondary ? ' wpcom-migration-button--secondary' : ''; ?>">
-				<?php echo esc_html( $start ? __( 'Connect and migrate', 'wpcom-migration' ) : __( 'Connect to WordPress.com', 'wpcom-migration' ) ); ?>
+				<?php esc_html_e( 'Connect to WordPress.com', 'wpcom-migration' ); ?>
 			</button>
 		</form>
 		<?php

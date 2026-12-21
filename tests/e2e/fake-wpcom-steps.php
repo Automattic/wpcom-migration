@@ -9,8 +9,9 @@
 
 use Automattic\WPCOM_Migration\Migration_Start;
 use Automattic\WPCOM_Migration\Migration_Status;
+use Automattic\WPCOM_Migration\Reprint\Screen_State;
 
-require_once __DIR__ . '/async-screen-steps.php';
+require_once __DIR__ . '/start-steps.php';
 
 /**
  * Runs one step.
@@ -204,17 +205,16 @@ function wpcom_migration_e2e_fake_switch( $scenario ) {
 }
 
 /**
- * Fails unless the screen and the status route show a screen.
+ * Fails unless the screen shows a screen.
  *
  * @param string $screen The screen.
  * @param string $step   Step name, for the message.
- * @return array The route's view.
+ * @return array The view.
  * @throws RuntimeException When it differs.
  */
 function wpcom_migration_e2e_fake_expect_screen( $screen, $step ) {
-	wpcom_migration_e2e_reset_scripts();
 	wpcom_migration_e2e_render_start_screen();
-	$view = Migration_Status::rest_status()->get_data();
+	$view = Screen_State::current();
 	wpcom_migration_e2e_expect_equals( $screen, $view['screen'], $step );
 	return $view;
 }

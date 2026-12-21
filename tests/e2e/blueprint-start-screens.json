@@ -1,0 +1,85 @@
+{
+	"$schema": "https://playground.wordpress.net/blueprint-schema.json",
+	"preferredVersions": {
+		"php": "8.2",
+		"wp": "latest"
+	},
+	"steps": [
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-content/wpcom-migration-e2e/install-http-mock.php';"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php file_put_contents( '/wordpress/wp-content/mu-plugins/wpcom-migration-e2e-start-off.php', \"<?php require '/wordpress/wp-content/wpcom-migration-e2e/start-off-mu-plugin.php';\\n\" );"
+		},
+		{
+			"step": "activatePlugin",
+			"pluginPath": "wpcom-migration/wpcom_migration.php"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/connection-steps.php'; wpcom_migration_e2e_connection_step( 'plant-tokens' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'connect-copy-off' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'connect-copy-on' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'busy-labels' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'refresh' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'retry' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'start-holds' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'retry-form-stale' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'retry-form-stale-check' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'retry-form' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'retry-form-check' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'start-ready' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'start-ready-form-stale' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'start-ready-form-stale-check' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'start-ready-form' );"
+		},
+		{
+			"step": "runPHP",
+			"code": "<?php require '/wordpress/wp-load.php'; require '/wordpress/wp-content/wpcom-migration-e2e/start-screens-steps.php'; wpcom_migration_e2e_start_screens_step( 'start-ready-form-check' );"
+		}
+	]
+}
