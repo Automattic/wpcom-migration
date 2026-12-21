@@ -240,7 +240,6 @@ class Continue_Url {
 			return null;
 		}
 
-		Migration_Start::note_time( $response );
 		if ( 200 !== wp_remote_retrieve_response_code( $response ) ) {
 			return null;
 		}

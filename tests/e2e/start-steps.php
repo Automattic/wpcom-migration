@@ -396,8 +396,7 @@ function wpcom_migration_e2e_start_step( $step ) {
 
 		case 'clock-off':
 			// Signed with a stale clock offset, the start is turned down with a
-			// 401 worth trying again. Its Date header puts the offset right, so
-			// trying again starts.
+			// 401 worth trying again, and its Date header puts the offset right.
 			add_filter( 'wpcom_migration_start_enabled', '__return_true' );
 			Jetpack_Options::update_option( 'time_diff', -HOUR_IN_SECONDS );
 			wpcom_migration_e2e_status( null );
@@ -421,16 +420,13 @@ function wpcom_migration_e2e_start_step( $step ) {
 			Migration_Start::forget();
 			wpcom_migration_e2e_answer_default( 'start' );
 
-			// The status and the destination put it right too, whatever they
-			// answer.
-			foreach ( array( 'status', 'destination' ) as $endpoint ) {
-				Jetpack_Options::update_option( 'time_diff', -HOUR_IN_SECONDS );
-				wpcom_migration_e2e_unauthorized( $endpoint, 'invalid_signature', 'Bad signature.', 0 );
-				wpcom_migration_e2e_render_start_screen();
-				wpcom_migration_e2e_expect_requests( $endpoint, 1, "$step: $endpoint" );
-				wpcom_migration_e2e_expect_time_diff( "$step: $endpoint" );
-				wpcom_migration_e2e_answer_default( $endpoint );
-			}
+			// The status puts it right too, whatever it answers.
+			Jetpack_Options::update_option( 'time_diff', -HOUR_IN_SECONDS );
+			wpcom_migration_e2e_unauthorized( 'status', 'invalid_signature', 'Bad signature.', 0 );
+			wpcom_migration_e2e_render_start_screen();
+			wpcom_migration_e2e_expect_requests( 'status', 1, $step );
+			wpcom_migration_e2e_expect_time_diff( $step );
+			wpcom_migration_e2e_answer_default( 'status' );
 			Jetpack_Options::delete_option( 'time_diff' );
 			break;
 
