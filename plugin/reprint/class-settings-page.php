@@ -475,7 +475,7 @@ class Settings_Page {
 		}
 
 		if ( $view['poll'] ) {
-			self::render_reload_hint();
+			self::render_reload_hint( $view );
 		}
 
 		echo '<div class="wpcom-migration-actions">';
@@ -556,7 +556,7 @@ class Settings_Page {
 				? __( 'Keep this plugin active until the migration is done. We\'ll email you when your site is ready to preview.', 'wpcom-migration' )
 				: __( 'Keep this plugin active until the migration is done. We\'ll email you when it\'s finished.', 'wpcom-migration' )
 		);
-		self::render_reload_hint();
+		self::render_reload_hint( $view );
 
 		self::render_external_link( $view['links']['follow'], __( 'Follow on WordPress.com', 'wpcom-migration' ) );
 
@@ -574,7 +574,7 @@ class Settings_Page {
 	private function render_assisted( array $view ) {
 		self::render_sentence( __( 'WordPress.com\'s migration team is taking care of moving your site. There\'s nothing you need to do here; they\'ll email you with any news.', 'wpcom-migration' ) );
 		self::render_sentence( __( 'Keep this plugin active until the migration is done.', 'wpcom-migration' ) );
-		self::render_reload_hint();
+		self::render_reload_hint( $view );
 
 		if ( '' !== $view['links']['site'] ) {
 			self::render_external_link( $view['links']['site'], __( 'Open your site on WordPress.com', 'wpcom-migration' ) );
@@ -598,9 +598,15 @@ class Settings_Page {
 
 	/**
 	 * Renders the line that says to reload for news, on the screens whose
-	 * state can change on their own.
+	 * state can change on their own, unless the page reloads itself.
+	 *
+	 * @param array $view The view.
 	 */
-	private static function render_reload_hint() {
+	private static function render_reload_hint( array $view ) {
+		if ( 0 !== $view['refresh'] ) {
+			return;
+		}
+
 		echo '<p class="wpcom-migration-guidance wpcom-migration-reload-hint">'
 			. esc_html__( 'Reload this page to see the latest on your migration.', 'wpcom-migration' )
 			. '</p>';

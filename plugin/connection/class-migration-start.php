@@ -42,9 +42,9 @@ class Migration_Start {
 	const START_ACTION = 'wpcom_migration_start';
 
 	/**
-	 * Form field and route argument saying what a post is for: 'start' (the
-	 * default) or 'retry'. A post only does what it asks for, so a Migrate
-	 * form from an older page never tries a failed migration again.
+	 * Form field saying what a post is for: 'start' (the default) or
+	 * 'retry'. A post only does what it asks for, so a Migrate form from an
+	 * older page never tries a failed migration again.
 	 *
 	 * @var string
 	 */
@@ -292,7 +292,7 @@ class Migration_Start {
 	/**
 	 * Whether the screens offer the start: is_enabled() and
 	 * is_offered_by_wpcom(). While it's false the plugin behaves as with the
-	 * start off, except that its REST routes stay registered.
+	 * start off.
 	 *
 	 * @return bool
 	 */

@@ -2334,8 +2334,9 @@ function wpcom_migration_e2e_mark_started( $blog_id = WPCOM_MIGRATION_E2E_BLOG_I
 }
 
 /**
- * Fails unless the server's screen says to reload for news exactly when its
- * state can change on its own.
+ * Fails unless the screen keeps up exactly when its state can change on its
+ * own: it reloads itself, or, where it can't, as beside a start or retry
+ * form, it says to reload.
  *
  * @param string $html   The screen.
  * @param bool   $reload Whether it should.
@@ -2343,11 +2344,15 @@ function wpcom_migration_e2e_mark_started( $blog_id = WPCOM_MIGRATION_E2E_BLOG_I
  * @throws RuntimeException When it differs.
  */
 function wpcom_migration_e2e_expect_reload( $html, $reload, $step ) {
-	$line = 'Reload this page to see the latest on your migration.';
-	if ( $reload ) {
+	$line    = 'Reload this page to see the latest on your migration.';
+	$refresh = Screen_State::current()['refresh'];
+	if ( $reload && 0 === $refresh ) {
 		wpcom_migration_e2e_expect_contains( $html, $line, $step );
 	} else {
 		wpcom_migration_e2e_expect_not_contains( $html, $line, $step );
+	}
+	if ( ! $reload ) {
+		wpcom_migration_e2e_expect_equals( 0, $refresh, "$step: refresh" );
 	}
 }
 

@@ -181,7 +181,11 @@ function wpcom_migration_e2e_start_screens_step( $step ) {
 				}
 				$view = Screen_State::current();
 				$head = wpcom_migration_e2e_print_refresh();
+				$html = wpcom_migration_e2e_render_start_screen();
 				Migration_Start::forget();
+				// Only a polling screen that can't reload itself says to.
+				$says = in_array( $case, array( 'ready, start here', 'failed, try again' ), true );
+				wpcom_migration_e2e_expect_equals( $says, is_int( strpos( $html, 'Reload this page to see the latest on your migration.' ) ), "$step ($case): reload line" );
 				wpcom_migration_e2e_expect_equals( array( $expected[2], $expected[3] ), array( $view['screen'], $view['refresh'] ), "$step ($case)" );
 				if ( 0 === $expected[3] ) {
 					wpcom_migration_e2e_expect_equals( '', $head, "$step ($case)" );
@@ -190,6 +194,20 @@ function wpcom_migration_e2e_start_screens_step( $step ) {
 					wpcom_migration_e2e_expect_equals( '<meta http-equiv="refresh" content="' . esc_attr( $expected[3] . ';url=' . Settings_Page::page_url() ) . '" />' . "\n", $head, "$step ($case)" );
 				}
 			}
+
+			// A failed fetch leaves the screen unsure, whatever it showed: it
+			// asks again after RETRY_AFTER, and once WordPress.com answers,
+			// the screen follows the migration again.
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			wpcom_migration_e2e_expect_equals( array( 'progress', true ), array( Screen_State::current()['screen'], Screen_State::current()['known'] ), "$step (running)" );
+			wpcom_migration_e2e_status( 'fail' );
+			$view = Screen_State::current();
+			wpcom_migration_e2e_expect_equals( array( false, Migration_Status::RETRY_AFTER ), array( $view['known'], $view['refresh'] ), "$step (no answer)" );
+			wpcom_migration_e2e_expect_contains( wpcom_migration_e2e_print_refresh(), 'content="' . Migration_Status::RETRY_AFTER . ';url=', "$step (no answer)" );
+			wpcom_migration_e2e_expect_not_contains( wpcom_migration_e2e_render_start_screen(), 'Reload this page to see the latest', "$step (no answer)" );
+			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
+			$view = Screen_State::current();
+			wpcom_migration_e2e_expect_equals( array( 'progress', true ), array( $view['screen'], $view['known'] ), "$step (answered again)" );
 
 			// Only on the screen itself.
 			wpcom_migration_e2e_status( array( 'state' => 'running' ) );
@@ -399,8 +417,9 @@ function wpcom_migration_e2e_expect_retry( $step ) {
 		)
 	);
 	$data = wpcom_migration_e2e_expect_start_answer( 'refused', Migration_Start::RETRY_UNAVAILABLE_CODE, $step, 'retry' );
-	wpcom_migration_e2e_expect_equals( 'WordPress.com couldn\'t try your migration again. You can still migrate by copying over the migration key: Add Migration Key.', $data['message'], $step );
-	wpcom_migration_e2e_expect_equals( 'error', $data['type'], $step );
+	wpcom_migration_e2e_expect_contains( $data['notice']['message'], 'WordPress.com couldn&#039;t try your migration again.', $step );
+	wpcom_migration_e2e_expect_contains( $data['notice']['message'], wpcom_migration_e2e_key_link(), $step );
+	wpcom_migration_e2e_expect_equals( 'error', $data['notice']['type'], $step );
 	wpcom_migration_e2e_expect_requests( 'start', 1, $step );
 	wpcom_migration_e2e_expect_equals( 777, get_option( Migration_Start::RETRY_SPENT_OPTION ), $step );
 	wpcom_migration_e2e_expect_not_started( $step );
@@ -856,16 +875,15 @@ function wpcom_migration_e2e_expect_plain_connect( $html, $step ) {
 /**
  * Runs the Migrate form's start as the current user, as its handler does
  * before it redirects, after resetting the mocked endpoints' request counts
- * and what they last saw.
- * Fails unless it gives the result and code.
+ * and what they last saw. Fails unless it gives the result and code.
  *
  * @param string      $result The expected result.
  * @param string      $code   The expected error code, or ''.
  * @param string      $step   Step name, for the message.
  * @param string|null $kind   The form's kind, or null for none.
- * @return array { result, code, message, type, status }: the notice's
- *               message as plain text, its type, and Screen_State::current()
- *               after.
+ * @return array { result, code, notice, status }: attempt()'s answer, the
+ *               notice Migration_Start::notice() gives it, and
+ *               Screen_State::current() after.
  * @throws RuntimeException When it differs.
  */
 function wpcom_migration_e2e_expect_start_answer( $result, $code, $step, $kind = null ) {
@@ -879,15 +897,9 @@ function wpcom_migration_e2e_expect_start_answer( $result, $code, $step, $kind =
 		throw new RuntimeException( "Step '$step': expected $result" . ( '' !== $code ? " and $code" : '' ) . ', got: ' . wp_json_encode( $outcome ) );
 	}
 
-	$notice = Migration_Start::notice( $outcome['result'], $outcome['code'] );
-	$html   = null === $notice ? '' : preg_replace( '#<span class="(?:wpcom-migration-external-link__icon|screen-reader-text)"[^>]*>.*?</span>#s', '', $notice['message'] );
-
-	return array(
-		'result'  => $outcome['result'],
-		'code'    => $outcome['code'],
-		'message' => html_entity_decode( wp_strip_all_tags( $html, true ), ENT_QUOTES, 'UTF-8' ),
-		'type'    => null === $notice ? '' : $notice['type'],
-		'status'  => Screen_State::current(),
+	return $outcome + array(
+		'notice' => Migration_Start::notice( $outcome['result'], $outcome['code'] ),
+		'status' => Screen_State::current(),
 	);
 }
 

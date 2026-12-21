@@ -64,6 +64,8 @@ class Screen_State {
 			'percent'           => null,
 			'poll_after'        => Migration_Status::RETRY_AFTER,
 			'screen'            => 'refused',
+			// Whether WordPress.com's status was had, where it is asked for.
+			'known'             => true,
 			'poll'              => false,
 			// Seconds until the page reloads itself, or 0 for never.
 			'refresh'           => 0,
@@ -115,6 +117,7 @@ class Screen_State {
 			$view['step']            = $progress['step'];
 			$view['percent']         = $progress['percent'];
 			$view['poll_after']      = Migration_Status::poll_after( $current );
+			$view['known']           = ! $user_connected || ! Migration_Start::is_available() || null !== $current || $view['source_mismatch'];
 		}
 
 		$view['screen'] = self::choose( $view, $current, $user_connected, $with_connection );
@@ -122,9 +125,10 @@ class Screen_State {
 
 		$view = self::describe( $view, $current, $user_connected, $with_connection );
 
-		// A screen with a start or retry waits for the user: a reload could
-		// cut off the form's post.
-		if ( $view['poll'] && ! $view['can_start'] && ! $view['can_retry'] ) {
+		// Without the status, the screen may be the wrong one, so it asks
+		// again after RETRY_AFTER. A screen with a start or retry waits for
+		// the user: a reload could cut off the form's post.
+		if ( ( $view['poll'] || ! $view['known'] ) && ! $view['can_start'] && ! $view['can_retry'] ) {
 			$view['refresh'] = max( self::MIN_REFRESH, min( self::MAX_REFRESH, (int) $view['poll_after'] ) );
 		}
 

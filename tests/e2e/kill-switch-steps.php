@@ -135,7 +135,7 @@ function wpcom_migration_e2e_kill_switch_step( $step ) {
 				update_option( 'wpcom_migration_e2e_start_status', 404 );
 				update_option( 'wpcom_migration_e2e_start_response', null === $body ? '' : wp_json_encode( $body ) );
 				$data = wpcom_migration_e2e_expect_start_answer( Migration_Start::UNAVAILABLE_RESULT, '', $step );
-				wpcom_migration_e2e_expect_equals( array( WPCOM_MIGRATION_E2E_KS_NOTICE, 'set_up' ), array( $data['message'], $data['status']['screen'] ), $step );
+				wpcom_migration_e2e_expect_equals( array( esc_html( WPCOM_MIGRATION_E2E_KS_NOTICE ), 'set_up' ), array( $data['notice']['message'], $data['status']['screen'] ), $step );
 				wpcom_migration_e2e_expect_requests( 'start', 1, $step );
 				wpcom_migration_e2e_expect_equals( false, Migration_Start::is_offered_by_wpcom(), $step );
 			}
@@ -204,7 +204,7 @@ function wpcom_migration_e2e_kill_switch_step( $step ) {
 
 			// Pressed again, from a page loaded before: nothing is asked.
 			$data = wpcom_migration_e2e_expect_start_answer( Migration_Start::UNAVAILABLE_RESULT, '', $step );
-			wpcom_migration_e2e_expect_equals( array( WPCOM_MIGRATION_E2E_KS_NOTICE, 'info', 'set_up' ), array( $data['message'], $data['type'], $data['status']['screen'] ), $step );
+			wpcom_migration_e2e_expect_equals( array( esc_html( WPCOM_MIGRATION_E2E_KS_NOTICE ), 'info', 'set_up' ), array( $data['notice']['message'], $data['notice']['type'], $data['status']['screen'] ), $step );
 			wpcom_migration_e2e_expect_requests( 'start', 0, $step );
 			wpcom_migration_e2e_expect_requests( 'status', 0, $step );
 			break;
